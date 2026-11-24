@@ -1,4 +1,5 @@
 using FortnitePorting.Rendering.Components.Rendering;
+using FortnitePorting.Rendering.Core;
 using FortnitePorting.Rendering.Data.Programs;
 using FortnitePorting.Rendering.Components;
 
@@ -14,6 +15,8 @@ public class GridRenderer : MeshRenderer
     public float FadeEnd = 250.0f;
     
     private static readonly ShaderProgram _shader = new("grid");
+    private static readonly ShaderProgram _skyShader = new("sky");
+    private bool _useEarlyZSkyPass;
     
     public GridRenderer() : base(_shader)
     {
@@ -31,14 +34,59 @@ public class GridRenderer : MeshRenderer
         ];
     }
 
+    public override void Initialize()
+    {
+        base.Initialize();
+        if (!_skyShader.IsLinked)
+        {
+            _skyShader.Generate();
+            _skyShader.Link();
+        }
+    }
+
+    private float _skyTime;
+
+    public override void Update(float deltaTime)
+    {
+        base.Update(deltaTime);
+        _skyTime += deltaTime;
+    }
+
+    public override void Render(CameraComponent camera)
+    {
+        var settings = Scene.CurrentRenderSettings;
+        if (settings.ViewMode == ERenderViewMode.Overdraw)
+            return;
+        var drawSky = settings.IsWorldScene && settings.EnableSkyClouds;
+        if (!settings.ShowGrid && !drawSky)
+            return;
+
+        _useEarlyZSkyPass = !settings.ShowGrid && drawSky;
+        base.Render(camera);
+    }
+
     protected override void RenderShader(CameraComponent camera)
     {
+        var settings = Scene.CurrentRenderSettings;
         GL.Enable(EnableCap.DepthTest);
         GL.DepthFunc(DepthFunction.Lequal);
+
+        if (_useEarlyZSkyPass)
+        {
+            // Dedicated Early-Z sky shader (NO gl_FragDepth / NO discard): hardware rejects all occluded pixels in 0 cycles!
+            _skyShader.Use();
+            _skyShader.SetMatrix4("u_View", ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix(), transpose: false);
+            _skyShader.SetMatrix4("u_Proj", ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix(), transpose: false);
+            _skyShader.SetUniform("u_CloudDensity", settings.CloudDensity);
+            _skyShader.SetUniform("u_SkyTime", _skyTime);
+            _skyShader.SetUniform("u_LightIntensity", settings.LightIntensity);
+            _skyShader.SetUniform3("u_BgColor", settings.BackgroundColor);
+            return;
+        }
         
         Shader.Use();
-        Shader.SetMatrix4("u_View", camera.ViewMatrix(), transpose: false);
-        Shader.SetMatrix4("u_Proj", camera.ProjectionMatrix(), transpose: false);
+        Shader.SetMatrix4("u_View", ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix(), transpose: false);
+        Shader.SetMatrix4("u_Proj", ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix(), transpose: false);
         Shader.SetUniform("u_Near", camera.NearPlane);
         Shader.SetUniform("u_Far", camera.FarPlane);
         Shader.SetUniform3("u_CameraPos", camera.Actor.RootComponent!.WorldPosition);
@@ -49,6 +97,12 @@ public class GridRenderer : MeshRenderer
         Shader.SetUniform3("u_GridColor2", GridColor2);
         Shader.SetUniform("u_FadeStart", FadeStart);
         Shader.SetUniform("u_FadeEnd", FadeEnd);
+        Shader.SetUniform("u_ShowGrid", settings.ShowGrid ? 1 : 0);
+        Shader.SetUniform("u_EnableSkyClouds", settings.IsWorldScene && settings.EnableSkyClouds ? 1 : 0);
+        Shader.SetUniform("u_CloudDensity", settings.CloudDensity);
+        Shader.SetUniform("u_SkyTime", _skyTime);
+        Shader.SetUniform("u_LightIntensity", settings.LightIntensity);
+        Shader.SetUniform3("u_BgColor", settings.BackgroundColor);
     }
 
     protected override void RenderGeometry(CameraComponent camera)
@@ -58,5 +112,6 @@ public class GridRenderer : MeshRenderer
         base.RenderGeometry(camera);
         
         GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Less);
     }
 }

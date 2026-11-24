@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Objects.Core.Math;
 using FortnitePorting.CUE4Parse.Models.Fortnite;
 using FortnitePorting.CUE4Parse.Models.Fortnite.Enums;
@@ -19,6 +20,8 @@ public record ExportMesh : ExportObject
     public string Path = string.Empty;
     public int NumLods;
     public bool IsEmpty;
+
+    [JsonIgnore] public UObject? SourceMesh;
 
     public readonly List<ExportMaterial> Materials = [];
     public readonly List<ExportMaterial> OverrideMaterials = [];

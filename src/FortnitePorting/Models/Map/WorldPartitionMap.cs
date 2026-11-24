@@ -96,12 +96,57 @@ public partial class WorldPartitionMap : ObservableObject
         
         WorldName = MapInfo.MapPath.SubstringAfterLast("/");
         
-        _world = await UEParse.Provider.SafeLoadPackageObjectAsync<UWorld>(MapInfo.MapPath);
-        _level = await _world.PersistentLevel.LoadAsync<ULevel>();
+        var loadedWorld = await UEParse.Provider.SafeLoadPackageObjectAsync<UWorld>(MapInfo.MapPath);
+        var loadedLevel = loadedWorld is not null ? await loadedWorld.PersistentLevel.LoadAsync<ULevel>() : null;
+        if (loadedWorld is null || loadedLevel is null)
+        {
+            DataLoaded = true;
+            return;
+        }
+
+        var gridByPosition = new Dictionary<(int X, int Y), WorldPartitionGrid>();
+        var gridLock = new object();
+
+        void AddGridEntry(FVector position, string assetPath)
+        {
+            var key = ((int)MathF.Round(position.X), (int)MathF.Round(position.Y));
+            lock (gridLock)
+            {
+                if (gridByPosition.TryGetValue(key, out var targetGrid))
+                {
+                    targetGrid.AddMap(assetPath);
+                }
+                else
+                {
+                    var grid = new WorldPartitionGrid(position, MapInfo);
+                    grid.AddMap(assetPath);
+                    gridByPosition[key] = grid;
+                }
+            }
+        }
+
+        var workerCount = Math.Clamp(Environment.ProcessorCount, 4, 8);
 
         async Task RuntimeHash(UObject runtimeHash)
         {
+            // Build O(1) lookup dictionary instead of O(N^2) FirstOrDefault per cell!
+            Dictionary<string, FSoftObjectPath>? cellStreamingLookup = null;
             var cellToStreamingData = runtimeHash.GetOrDefault<UScriptMap?>("CellToStreamingData");
+            if (cellToStreamingData is not null)
+            {
+                cellStreamingLookup = new Dictionary<string, FSoftObjectPath>(cellToStreamingData.Properties.Count, StringComparer.Ordinal);
+                foreach (var (keyProp, valProp) in cellToStreamingData.Properties)
+                {
+                    var keyName = keyProp.GetValue<FName?>()?.Text;
+                    if (string.IsNullOrEmpty(keyName)) continue;
+                    var worldData = valProp?.GetValue<FStructFallback>();
+                    if (worldData?.GetOrDefault<FSoftObjectPath>("WorldAsset") is { } wa)
+                        cellStreamingLookup[keyName] = wa;
+                }
+            }
+
+            // NOTE: All FPackageIndex entries in a single RuntimeHash share the same IoPackage FArchive,
+            // so iterate cells sequentially within each package while parallelizing across distinct StreamingObject packages!
             foreach (var streamingData in runtimeHash.GetOrDefault("RuntimeStreamingData", Array.Empty<FStructFallback>()))
             {
                 var cells = new List<FPackageIndex>();
@@ -131,27 +176,13 @@ public partial class WorldPartitionMap : ObservableObject
                         worldAssetPath = levelStreamingObject.Get<FSoftObjectPath>("WorldAsset");
                     }
 
-                    if (worldAssetPath is null && cellToStreamingData is not null)
+                    if (worldAssetPath is null && cellStreamingLookup is not null && cellStreamingLookup.TryGetValue(gridCell.Name, out var mappedAsset))
                     {
-                        var (worldNameProperty, worldDataProperty) = cellToStreamingData.Properties.FirstOrDefault(prop =>
-                            prop.Key.GetValue<FName?>()?.Text?.Equals(gridCell.Name) ?? false);
-
-                        var worldData = worldDataProperty?.GetValue<FStructFallback>();
-                        worldAssetPath = worldData?.GetOrDefault<FSoftObjectPath>("WorldAsset");
+                        worldAssetPath = mappedAsset;
                     }
                     
                     if (worldAssetPath is not { } worldAsset) continue;
-                
-                    if (Grids.FirstOrDefault(grid => grid.OriginalPosition == position) is { } targetGrid)
-                    {
-                        targetGrid.AddMap(worldAsset.AssetPathName.Text);
-                    }
-                    else
-                    {
-                        var grid = new WorldPartitionGrid(position, MapInfo);
-                        grid.AddMap(worldAsset.AssetPathName.Text);
-                        Grids.Add(grid);
-                    }
+                    AddGridEntry(position, worldAsset.AssetPathName.Text);
                 }
             }
             
@@ -169,38 +200,45 @@ public partial class WorldPartitionMap : ObservableObject
                     var runtimeCellData = gridCell.Get<UObject>("RuntimeCellData");
                     var position = runtimeCellData.GetOrDefault<FVector>("Position");
 
-                    if (Grids.FirstOrDefault(grid => grid.OriginalPosition == position) is { } targetGrid)
-                    {
-                        targetGrid.AddMap(worldAsset.AssetPathName.Text);
-                    }
-                    else
-                    {
-                        var grid = new WorldPartitionGrid(position, MapInfo);
-                        grid.AddMap(worldAsset.AssetPathName.Text);
-                        Grids.Add(grid);
-                    }
+                    AddGridEntry(position, worldAsset.AssetPathName.Text);
                 }
             }
         }
 
 
-        if (_level.GetOrDefault<UObject>("WorldSettings") is { } worldSettings
+        if (loadedLevel.GetOrDefault<UObject>("WorldSettings") is { } worldSettings
             && worldSettings.GetOrDefault<UObject>("WorldPartition") is { } worldPartition
             && worldPartition.GetOrDefault<UObject>("RuntimeHash") is { } worldPartitionRuntimeHash)
         {
             await RuntimeHash(worldPartitionRuntimeHash);
         }
 
-        var streamingObjectFiles = UEParse.Provider.Files.Where(kvp =>
-            kvp.Key.Contains($"{_world.Name}/_Generated_/StreamingObject", StringComparison.OrdinalIgnoreCase));
-        foreach (var (path, streamingObjectFile) in streamingObjectFiles)
+        var worldNameForFilter = loadedWorld.Name;
+        var streamingObjectFiles = UEParse.Provider.Files
+            .Where(kvp => kvp.Key.Contains($"{worldNameForFilter}/_Generated_/StreamingObject", StringComparison.OrdinalIgnoreCase))
+            .Select(kvp => kvp.Value)
+            .ToArray();
+
+        if (streamingObjectFiles.Length > 0)
         {
-            var streamingObjectPackage = await UEParse.Provider.LoadPackageAsync(streamingObjectFile);
-            var streamingObjectRuntimeHash = streamingObjectPackage.GetExportOrNull("RuntimeHashExternalStreamingObjectBase", StringComparison.OrdinalIgnoreCase);
-            if (streamingObjectRuntimeHash is null) continue;
-            
-            await RuntimeHash(streamingObjectRuntimeHash);
+            await Parallel.ForEachAsync(streamingObjectFiles, new ParallelOptions { MaxDegreeOfParallelism = workerCount }, async (streamingObjectFile, _) =>
+            {
+                var streamingObjectPackage = await UEParse.Provider.LoadPackageAsync(streamingObjectFile);
+                var streamingObjectRuntimeHash = streamingObjectPackage.GetExportOrNull("RuntimeHashExternalStreamingObjectBase", StringComparison.OrdinalIgnoreCase);
+                if (streamingObjectRuntimeHash is null) return;
+                await RuntimeHash(streamingObjectRuntimeHash);
+            });
         }
+
+        Grids = new ObservableCollection<WorldPartitionGrid>(gridByPosition.Values);
+
+        // Release heavy UWorld/ULevel package graph immediately (reloaded lazily only if ExportLandscapeMaps is invoked)
+        // and compact dead LOH buffers in RAM (0 disk/pagefile writes!)
+        _world = null;
+        _level = null;
+        loadedWorld = null;
+        loadedLevel = null;
+        FortnitePorting.WindowModels.ModelPreviewWindowModel.CompactLohFast();
         
         Directory.CreateDirectory(ExportPath);
         DataLoaded = true;
@@ -261,22 +299,103 @@ public partial class WorldPartitionMap : ObservableObject
             SelectedMaps.ForEach(map => map.Status = EWorldPartitionGridMapStatus.Waiting);
             
             var exportedProperly = true;
-            foreach (var map in SelectedMaps.ToArray())
+            if (_exportMeta.ExportLocation is EExportLocation.Viewer)
             {
-                map.Status = EWorldPartitionGridMapStatus.Exporting;
-                
-                var world = await UEParse.Provider.SafeLoadPackageObjectAsync<UWorld>(map.Path);
-                if (world is null) continue;
-                
-                exportedProperly &= await Exporter.Export(world, EExportType.World, _exportMeta);
-                
-                if (_exportMeta.CancellationToken.IsCancellationRequested)
+                var uniqueMaps = new List<WorldPartitionGridMap>();
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var map in SelectedMaps.ToArray())
                 {
-                    exportedProperly = false;
-                    break;
+                    if (!seenPaths.Add(map.Path))
+                    {
+                        map.Status = EWorldPartitionGridMapStatus.Finished;
+                        continue;
+                    }
+                    map.Status = EWorldPartitionGridMapStatus.Exporting;
+                    uniqueMaps.Add(map);
                 }
-                
-                map.Status = EWorldPartitionGridMapStatus.Finished;
+
+                // Pipelined 16-cell streaming directly into the 3D Viewer:
+                // CPU loads & exports batch N+1 IN PARALLEL while GPU uploads batch N,
+                // and LOH compaction runs ONLY when managed heap actually exceeds threshold (0 pagefile/disk writes!).
+                const int batchSize = 16;
+                var viewer = await FortnitePorting.Windows.ModelPreviewWindow.GetOrOpenForStreamingAsync();
+                await viewer.WindowModel.BeginStreamingWorldLoadAsync(uniqueMaps.Count, MapInfo);
+
+                var baselineManagedBytes = GC.GetTotalMemory(false);
+                var lohThresholdBytes = baselineManagedBytes + 1_200L * 1024 * 1024;
+                var doneCells = 0;
+                Task pendingGpuUpload = Task.CompletedTask;
+
+                for (var start = 0; start < uniqueMaps.Count; start += batchSize)
+                {
+                    if (_exportMeta.CancellationToken.IsCancellationRequested)
+                    {
+                        exportedProperly = false;
+                        break;
+                    }
+
+                    var count = Math.Min(batchSize, uniqueMaps.Count - start);
+                    var batchMaps = uniqueMaps.GetRange(start, count);
+                    var loadedWorlds = new UObject?[count];
+
+                    await Parallel.ForEachAsync(Enumerable.Range(0, count), new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = Math.Min(count, Math.Clamp(Environment.ProcessorCount, 4, 12)),
+                        CancellationToken = _exportMeta.CancellationToken
+                    }, async (i, _) =>
+                    {
+                        var map = batchMaps[i];
+                        loadedWorlds[i] = await UEParse.Provider.SafeLoadPackageObjectAsync<UWorld>(map.Path);
+                        map.Status = EWorldPartitionGridMapStatus.Finished;
+                    });
+
+                    var worldsToView = loadedWorlds.Where(w => w is not null).Cast<UObject>().ToList();
+                    loadedWorlds = null!;
+
+                    FortnitePorting.Exporting.Types.MeshExport[] chunkExports = [];
+                    if (worldsToView.Count > 0)
+                    {
+                        chunkExports = await Exporter.ExportWorldChunkForViewerAsync(worldsToView, _exportMeta);
+                        worldsToView.Clear();
+                    }
+
+                    // Wait for previous chunk's GPU upload before queuing this chunk (overlaps CPU export with GPU upload!)
+                    await pendingGpuUpload;
+                    doneCells += count;
+
+                    if (chunkExports.Length > 0)
+                    {
+                        var capturedDone = doneCells;
+                        pendingGpuUpload = viewer.WindowModel.AppendStreamingWorldChunkAsync(chunkExports, capturedDone, uniqueMaps.Count);
+                    }
+
+                    // Compact dead LOH objects only when managed heap grows > +1.2 GB (prevents 20 GB spikes on 420-cell maps without slowing small loads!)
+                    if (start + batchSize < uniqueMaps.Count)
+                        FortnitePorting.WindowModels.ModelPreviewWindowModel.CompactLohIfNeeded(lohThresholdBytes);
+                }
+
+                await pendingGpuUpload;
+                await viewer.WindowModel.FinishStreamingWorldLoadAsync(uniqueMaps.Count);
+            }
+            else
+            {
+                foreach (var map in SelectedMaps.ToArray())
+                {
+                    map.Status = EWorldPartitionGridMapStatus.Exporting;
+                    
+                    var world = await UEParse.Provider.SafeLoadPackageObjectAsync<UWorld>(map.Path);
+                    if (world is null) continue;
+                    
+                    exportedProperly &= await Exporter.Export(world, EExportType.World, _exportMeta);
+                    
+                    if (_exportMeta.CancellationToken.IsCancellationRequested)
+                    {
+                        exportedProperly = false;
+                        break;
+                    }
+                    
+                    map.Status = EWorldPartitionGridMapStatus.Finished;
+                }
             }
             
             if (exportedProperly && SupaBase.IsLoggedIn)
@@ -368,11 +487,19 @@ public partial class WorldPartitionMap : ObservableObject
             return proxyDetectedCount;
         }
 
-        var proxyCount = await CollectTileInfos(_level);
+        var levelToScan = _level;
+        if (levelToScan is null)
+        {
+            var tempWorld = await UEParse.Provider.SafeLoadPackageObjectAsync<UWorld>(MapInfo.MapPath);
+            levelToScan = tempWorld is not null ? await tempWorld.PersistentLevel.LoadAsync<ULevel>() : null;
+        }
+        if (levelToScan is null) return;
+
+        var proxyCount = await CollectTileInfos(levelToScan);
 
         if (proxyCount == 0)
         {
-            var worldSettings = _level.Get<UObject>("WorldSettings");
+            var worldSettings = levelToScan.Get<UObject>("WorldSettings");
             var worldPartition = worldSettings.Get<UObject>("WorldPartition");
             var runtimeHash = worldPartition.Get<UObject>("RuntimeHash");
             foreach (var streamingGrid in runtimeHash.GetOrDefault("StreamingGrids", Array.Empty<FStructFallback>()))

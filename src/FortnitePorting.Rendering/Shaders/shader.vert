@@ -16,21 +16,37 @@ out float fMirrorFlip;
 uniform mat4 uTransform;
 uniform mat4 uView;
 uniform mat4 uProjection;
+uniform int uInstanced;
+uniform int uInstanceOffset;
+
+layout(std430, binding = 1) readonly buffer InstanceBuffer {
+    mat4 uInstanceTransforms[];
+};
 
 void main()
 {
+    mat4 model = (uInstanced != 0) ? uInstanceTransforms[uInstanceOffset + gl_InstanceID] : uTransform;
+
     vec4 finalPos = vec4(aPosition, 1.0);
-    vec3 transformedNormal = normalize((vec4(aNormal, 0.0) * transpose(inverse(uTransform))).xyz);
-    vec3 transformedTangent = normalize((vec4(aTangent, 0.0) * transpose(inverse(uTransform))).xyz);
+    // Fast 3x3 cofactor/adjugate for normal matrix (10x faster than full 4x4 Gauss-Jordan inverse() per vertex!)
+    mat3 m3 = mat3(model);
+    vec3 c0 = cross(m3[1], m3[2]);
+    vec3 c1 = cross(m3[2], m3[0]);
+    vec3 c2 = cross(m3[0], m3[1]);
+    float det = dot(m3[0], c0);
+    float sgn = (det < 0.0) ? -1.0 : 1.0;
+    mat3 normalMat = mat3(c0, c1, c2) * sgn;
 
-    float det = determinant(mat3(uTransform));
-    fMirrorFlip = (det < 0.0) ? -1.0 : 1.0;
+    vec3 transformedNormal = normalize(aNormal * normalMat);
+    vec3 transformedTangent = normalize(aTangent * m3);
 
-    fPosition = vec3(finalPos * uTransform);
-    fNormal = normalize(transformedNormal);
-    fTangent  = normalize(transformedTangent);
+    fMirrorFlip = sgn;
+
+    fPosition = vec3(finalPos * model);
+    fNormal = transformedNormal;
+    fTangent = transformedTangent;
     fTexCoord = aTexCoord;
     fMaterialLayer = aMaterialLayer;
 
-    gl_Position = finalPos * uTransform * uView * uProjection;
+    gl_Position = finalPos * model * uView * uProjection;
 }

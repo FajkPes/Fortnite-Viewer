@@ -1,0 +1,745 @@
+﻿diff --git a/CUE4Parse-Conversion/Dto/LandscapeDataAccess.cs b/CUE4Parse-Conversion/Dto/LandscapeDataAccess.cs
+index f60790a4..f25e8fef 100644
+--- a/CUE4Parse-Conversion/Dto/LandscapeDataAccess.cs
++++ b/CUE4Parse-Conversion/Dto/LandscapeDataAccess.cs
+@@ -1,3 +1,4 @@
++using System.Collections.Concurrent;
+ using System.Diagnostics;
+ using System.Runtime.InteropServices;
+ using CUE4Parse_Conversion.Textures;
+@@ -8,6 +9,18 @@
+ 
+ namespace CUE4Parse_Conversion.Dto;
+ 
++public static class LandscapeMipCache
++{
++    internal static readonly ConcurrentDictionary<(UTexture2D Tex, int Mip), FColor[]> HeightCache = new();
++    internal static readonly ConcurrentDictionary<(UTexture2D Tex, int Mip, int Channel), byte[]> WeightPlaneCache = new();
++
++    public static void Clear()
++    {
++        HeightCache.Clear();
++        WeightPlaneCache.Clear();
++    }
++}
++
+ internal class FLandscapeComponentDataInterface {
+     // offset of this component's data into heightmap texture
+     public readonly ULandscapeComponent Component;
+@@ -26,6 +39,11 @@ internal class FLandscapeComponentDataInterface {
+     private readonly int ComponentNumSubsections;
+ 
+     private readonly byte[]?[] _cache;
++    private readonly FWeightmapLayerAllocationInfo[] _allocations;
++    private readonly UTexture2D[] _weightTextures;
++    private readonly int[] _layerStrides;
++    private readonly int[] _layerOffsetX;
++    private readonly int[] _layerOffsetY;
+     private readonly object _dataLock = new();
+ 
+     private bool _bEnsuredWeightmapTexCache;
+@@ -37,7 +55,27 @@ internal unsafe FLandscapeComponentDataInterface(ULandscapeComponent inComponent
+         XYOffsetMipData = null;
+         MipLevel = inMipLevel;
+ 
+-        _cache = new byte[inComponent.GetWeightmapLayerAllocations().Length][];
++        _allocations = inComponent.GetWeightmapLayerAllocations();
++        _weightTextures = inComponent.GetWeightmapTextures();
++        _cache = new byte[_allocations.Length][];
++        _layerStrides = new int[_allocations.Length];
++        _layerOffsetX = new int[_allocations.Length];
++        _layerOffsetY = new int[_allocations.Length];
++        var wBias = Component.WeightmapScaleBias;
++        for (var i = 0; i < _allocations.Length; i++)
++        {
++            var texIdx = _allocations[i].WeightmapTextureIndex;
++            if (texIdx < _weightTextures.Length && _weightTextures[texIdx] is { } wTex && MipLevel < wTex.PlatformData.Mips.Length)
++            {
++                var wMip = wTex.GetMip(MipLevel);
++                if (wMip is not null)
++                {
++                    _layerStrides[i] = wMip.SizeX;
++                    _layerOffsetX[i] = (int)MathF.Round(wMip.SizeX * wBias.Z);
++                    _layerOffsetY[i] = (int)MathF.Round(wMip.SizeY * wBias.W);
++                }
++            }
++        }
+ 
+         UTexture2D heightMapTexture = Component.GetHeightmap()!;
+ 
+@@ -60,41 +98,34 @@ internal unsafe FLandscapeComponentDataInterface(ULandscapeComponent inComponent
+ 
+         if (MipLevel < heightMapTexture.PlatformData.Mips.Length) {
+             Trace.Assert(heightMapTexture.Owner != null, "heightMapTexture.Owner != null");
+-            var platform = heightMapTexture.Owner!.Provider!.Versions.Platform;
+-
+-            var mip = heightMapTexture.GetMip(MipLevel);
+-
+-            if (mip == null)
+-                throw new InvalidOperationException($"failed to get mip {MipLevel} from height map texture");
+-
+-            var bulkData = mip.BulkData?.Data;
+-
+-            if (bulkData == null)
+-                throw new InvalidOperationException("height map bulk data is null");
+-
+-            switch (platform)
++            HeightMipData = LandscapeMipCache.HeightCache.GetOrAdd((heightMapTexture, MipLevel), key =>
+             {
+-                case ETexturePlatform.XboxAndPlaystation4:
+-                    bulkData = PlatformDeswizzlers.DeswizzleXBPS4(bulkData, mip, formatInfo);
+-                    break;
+-                case ETexturePlatform.NintendoSwitch:
+-                    bulkData = PlatformDeswizzlers.GetDeswizzledData(bulkData, mip, formatInfo);
+-                    break;
+-                case ETexturePlatform.Playstation5 when heightMapTexture.CookPlatformTilingSettings is not ETextureCookPlatformTilingSettings.TCPTS_DoNotTile:
+-                    bulkData = PlatformDeswizzlers.DeswizzlePS5(bulkData, mip, formatInfo);
+-                    break;
+-            }
+-
+-            var ar = new FStreamArchive("HeightMap",
+-                new MemoryStream(bulkData ?? throw new InvalidOperationException("height map bulk data is null")));
+-            HeightMipData = ar.ReadArray<FColor>(bulkData.Length / sizeof(FColor));
+-            Debug.Assert(ar.Position == bulkData.Length);
+-            Debug.Assert(HeightMipData.Length == bulkData.Length / sizeof(FColor));
+-
+-            // if (Component.XYOffsetmapTexture != null)
+-            // {
+-            // 	XYOffsetMipData = Component.XYOffsetmapTexture.GetMipData(MipLevel);
+-            // }
++                var (tex, mLvl) = key;
++                var platform = tex.Owner!.Provider!.Versions.Platform;
++                var mip = tex.GetMip(mLvl);
++                if (mip == null)
++                    throw new InvalidOperationException($"failed to get mip {mLvl} from height map texture");
++
++                var bulkData = mip.BulkData?.Data;
++                if (bulkData == null)
++                    throw new InvalidOperationException("height map bulk data is null");
++
++                switch (platform)
++                {
++                    case ETexturePlatform.XboxAndPlaystation4:
++                        bulkData = PlatformDeswizzlers.DeswizzleXBPS4(bulkData, mip, formatInfo);
++                        break;
++                    case ETexturePlatform.NintendoSwitch:
++                        bulkData = PlatformDeswizzlers.GetDeswizzledData(bulkData, mip, formatInfo);
++                        break;
++                    case ETexturePlatform.Playstation5 when tex.CookPlatformTilingSettings is not ETextureCookPlatformTilingSettings.TCPTS_DoNotTile:
++                        bulkData = PlatformDeswizzlers.DeswizzlePS5(bulkData, mip, formatInfo);
++                        break;
++                }
++
++                // Zero-stream fast copy directly from raw BGRA byte[] to FColor[] (1x per shared atlas!)
++                return MemoryMarshal.Cast<byte, FColor>(bulkData.AsSpan()).ToArray();
++            });
+         }
+         else {
+             throw new Exception("MipLevel >= heightMapTexture.PlatformData.Mips.Length");
+@@ -104,12 +135,9 @@ internal unsafe FLandscapeComponentDataInterface(ULandscapeComponent inComponent
+     private bool GetWeightMapIndex(FWeightmapLayerAllocationInfo allocationInfo, out int LayerIdx)
+     {
+         LayerIdx = -1;
+-        FWeightmapLayerAllocationInfo[] componentWeightmapLayerAllocations =
+-            Component.GetWeightmapLayerAllocations();
+-        UTexture2D[] componentWeightmapTextures = Component.GetWeightmapTextures();
+ 
+-        for (int Idx = 0; Idx < componentWeightmapLayerAllocations.Length; Idx++) {
+-            if (componentWeightmapLayerAllocations[Idx].LayerInfo.Equals(allocationInfo.LayerInfo)) {
++        for (int Idx = 0; Idx < _allocations.Length; Idx++) {
++            if (_allocations[Idx].LayerInfo.Equals(allocationInfo.LayerInfo)) {
+                 LayerIdx = Idx;
+                 break;
+             }
+@@ -119,11 +147,11 @@ private bool GetWeightMapIndex(FWeightmapLayerAllocationInfo allocationInfo, out
+             return false;
+         }
+ 
+-        if (componentWeightmapLayerAllocations[LayerIdx].WeightmapTextureIndex >= componentWeightmapTextures.Length) {
++        if (_allocations[LayerIdx].WeightmapTextureIndex >= _weightTextures.Length) {
+             return false;
+         }
+ 
+-        if (componentWeightmapLayerAllocations[LayerIdx].WeightmapTextureChannel >= 4) {
++        if (_allocations[LayerIdx].WeightmapTextureChannel >= 4) {
+             return false;
+         }
+ 
+@@ -132,12 +160,10 @@ private bool GetWeightMapIndex(FWeightmapLayerAllocationInfo allocationInfo, out
+ 
+     public bool EnsureWeightmapTextureDataCache()
+     {
+-        var allocationInfos = Component.GetWeightmapLayerAllocations();
+-        for (var index = 0; index < allocationInfos.Length; index++) {
+-            var allocationInfo = allocationInfos[index];
+-            if (!GetWeightMapIndex(allocationInfo, out var LayerIdx)) {
+-                throw new ArgumentOutOfRangeException(); // "LayerInfo not found" should not happen
+-            }
++        for (var index = 0; index < _allocations.Length; index++) {
++            if (_allocations[index].WeightmapTextureIndex >= _weightTextures.Length
++                || _allocations[index].WeightmapTextureChannel >= 4)
++                continue;
+ 
+             if (!GetWeightmapTextureData(index, out _)) {
+                 return false;
+@@ -165,42 +191,40 @@ private bool GetWeightmapTextureData(int /*ULandscapeLayerInfoObject*/ layerIdx,
+ 
+ 
+         outData = [];
+-        var componentWeightmapLayerAllocations = Component.GetWeightmapLayerAllocations();
+-        var componentWeightmapTextures = Component.GetWeightmapTextures();
+-
+-        int weightmapSize = ((Component.SubsectionSizeQuads + 1) * Component.NumSubsections) >> MipLevel;
+-        outData = new byte[weightmapSize * weightmapSize]; // not *4 because we only want one channel
+-
+         // BGRA
+         var weightTexture =
+-            componentWeightmapTextures[componentWeightmapLayerAllocations[layerIdx].WeightmapTextureIndex];
+-        var format = weightTexture.Format;
+-        if (!PixelFormatUtils.PixelFormats.TryGetValue(format, out var formatInfo) || !formatInfo.Supported || formatInfo.BlockBytes == 0)
+-            throw new NotImplementedException($"The supplied pixel format {format} is not supported!");
+-
+-        var platform = weightTexture.Owner!.Provider!.Versions.Platform;
+-
+-        var mip = weightTexture.GetMip(MipLevel);
+-
+-        var bulkData = mip.BulkData.Data;
+-        if (platform == ETexturePlatform.XboxAndPlaystation4)
+-            bulkData = PlatformDeswizzlers.DeswizzleXBPS4(bulkData!, mip, formatInfo);
+-        else if (platform == ETexturePlatform.NintendoSwitch)
+-            bulkData = PlatformDeswizzlers.GetDeswizzledData(bulkData!, mip, formatInfo);
+-
+-        // FColor is BGRA
+-        // Channel remapping
+-        int[] channelOffsets = [
+-            (int)Marshal.OffsetOf(typeof(FColor), "R"),
+-            (int)Marshal.OffsetOf<FColor>("G"), (int)Marshal.OffsetOf<FColor>("B"), (int)Marshal.OffsetOf<FColor>("A")
+-        ];
++            _weightTextures[_allocations[layerIdx].WeightmapTextureIndex];
++        var ch = Math.Clamp((int)_allocations[layerIdx].WeightmapTextureChannel, 0, 3);
+ 
+-        var offset = channelOffsets[componentWeightmapLayerAllocations[layerIdx].WeightmapTextureChannel];
+-
+-        // separate the channel
+-        for (int i = 0; i < weightmapSize * weightmapSize; i++) {
+-            outData[i] = bulkData[i * 4 + offset];
+-        }
++        outData = LandscapeMipCache.WeightPlaneCache.GetOrAdd((weightTexture, MipLevel, ch), key =>
++        {
++            var (wTex, mLvl, channel) = key;
++            var format = wTex.Format;
++            if (!PixelFormatUtils.PixelFormats.TryGetValue(format, out var formatInfo) || !formatInfo.Supported || formatInfo.BlockBytes == 0)
++                throw new NotImplementedException($"The supplied pixel format {format} is not supported!");
++
++            var platform = wTex.Owner!.Provider!.Versions.Platform;
++            var mip = wTex.GetMip(mLvl);
++            var bulkData = mip.BulkData.Data;
++            if (platform == ETexturePlatform.XboxAndPlaystation4)
++                bulkData = PlatformDeswizzlers.DeswizzleXBPS4(bulkData!, mip, formatInfo);
++            else if (platform == ETexturePlatform.NintendoSwitch)
++                bulkData = PlatformDeswizzlers.GetDeswizzledData(bulkData!, mip, formatInfo);
++
++            var texPixels = mip.SizeX * mip.SizeY;
++            var plane = new byte[texPixels];
++
++            // Channel remapping: PF_B8G8R8A8 is BGRA ([2,1,0,3]), PF_R8G8B8A8 is RGBA ([0,1,2,3])
++            int offset = format == EPixelFormat.PF_B8G8R8A8
++                ? channel switch { 0 => 2, 1 => 1, 2 => 0, _ => 3 }
++                : channel;
++
++            var maxPixels = Math.Min(texPixels, (bulkData!.Length - offset + 3) / 4);
++            for (int i = 0; i < maxPixels; i++) {
++                plane[i] = bulkData[i * 4 + offset];
++            }
++            return plane;
++        });
+ 
+         lock (_dataLock) {
+             _cache[layerIdx] = outData;
+@@ -230,37 +254,30 @@ internal byte GetLayerWeight(int localX, int localY,
+         return 0;
+     }
+ 
+-    private byte GetLayerWeight(int localX, int localY, int /*ULandscapeLayerInfoObject*/ layerIdx) {
+-#if true //LANDSCAPE_VALIDATE_DATA_ACCESS
+-        Debug.Assert(Component != null);
+-        Debug.Assert(HeightMipData != null);
+-        Debug.Assert(localX >= 0 && localY >= 0 && localX < ComponentSizeVerts && localY < ComponentSizeVerts);
+-#endif
+-
+-        VertexXYToTexelXY(localX, localY, out var texelX, out var texelY);
+-
+-        var weightData = GetWeightmapTextureData(layerIdx, out var outData);
+-
+-        // if (!GetWeightMapIndex(layerInfo, false, out var LayerIdx)) {
+-        // 	return 0;
+-        // 	throw new ArgumentOutOfRangeException(nameof(layerInfo), "LayerInfo not found");
+-        // }
+-
+-        var componentWeightmapLayerAllocations = Component.GetWeightmapLayerAllocations();
+-        var weightmapTexture = Component.GetWeightmapTextures()[componentWeightmapLayerAllocations[layerIdx].WeightmapTextureIndex];
+-
+-        var weightmapStride = weightmapTexture.PlatformData.SizeX >> MipLevel;
+-        var weightmapComponentOffsetX = (int)((weightmapTexture.PlatformData.SizeX >> MipLevel) * Component.WeightmapScaleBias.Z);
+-        var weightmapComponentOffsetY = (int)((weightmapTexture.PlatformData.SizeY >> MipLevel) * Component.WeightmapScaleBias.W);
+-
+-        if (weightData && outData != null) {
+-            return outData[texelX + weightmapComponentOffsetX + (texelY + weightmapComponentOffsetY) * weightmapStride];
+-            // return outData[texelX + texelY * weightmapSize];
++    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
++    internal byte GetLayerWeightFast(int texelX, int texelY, int layerIdx)
++    {
++        var outData = _cache[layerIdx];
++        if (outData is not null)
++        {
++            var idx = texelX + _layerOffsetX[layerIdx] + (texelY + _layerOffsetY[layerIdx]) * _layerStrides[layerIdx];
++            if ((uint)idx < (uint)outData.Length)
++                return outData[idx];
+         }
+-
+         return 0;
+     }
+ 
++    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
++    internal void VertexXYToTexelXYFast(int vertX, int vertY, out int outX, out int outY) =>
++        VertexXYToTexelXY(vertX, vertY, out outX, out outY);
++
++    private byte GetLayerWeight(int localX, int localY, int /*ULandscapeLayerInfoObject*/ layerIdx) {
++        VertexXYToTexelXY(localX, localY, out var texelX, out var texelY);
++        if (!_bEnsuredWeightmapTexCache)
++            GetWeightmapTextureData(layerIdx, out _);
++        return GetLayerWeightFast(texelX, texelY, layerIdx);
++    }
++
+     // public void GetHeightData(int LocalX, int LocalY, out float Height, out bool bHasHeight)
+     // {
+     // 	int TexelX = 0, TexelY = 0;
+diff --git a/CUE4Parse-Conversion/Dto/MeshDto.cs b/CUE4Parse-Conversion/Dto/MeshDto.cs
+index 1c52ca13..e4d83911 100644
+--- a/CUE4Parse-Conversion/Dto/MeshDto.cs
++++ b/CUE4Parse-Conversion/Dto/MeshDto.cs
+@@ -513,6 +513,19 @@ public LandscapeMeshDto(ULandscapeComponent component, ExportOptions options)
+         LODs.Add(MeshLodDto<MeshVertex>.FromLandscapeMesh(this, options, [component], component.ComponentSizeQuads, ELandscapeFlags.Mesh, out BitmapTextures, out HeightmapTexture));
+     }
+ 
++    private LandscapeMeshDto(ALandscapeProxy landscape, int mipLevel)
++        : base(landscape, [])
++    {
++        var prepared = PrepareComponents(landscape, null);
++        LODs.Add(MeshLodDto<MeshVertex>.FromFastLandscapeMesh(this, prepared.Components, prepared.SizeQuads, mipLevel, out var bounds));
++        Bounds = bounds;
++    }
++
++    public static LandscapeMeshDto CreateFastPreview(ALandscapeProxy landscape, int mipLevel = 3)
++    {
++        return new LandscapeMeshDto(landscape, mipLevel);
++    }
++
+     private static (ULandscapeComponent[] Components, int SizeQuads, MeshMaterialDto[] Materials) PrepareComponents(ALandscapeProxy landscape, ULandscapeComponent[]? components)
+     {
+         var sizeQuads = landscape.ComponentSizeQuads;
+diff --git a/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs b/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs
+index 6e5c97d1..8b36bfd0 100644
+--- a/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs
++++ b/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs
+@@ -175,4 +175,400 @@ internal static MeshLodDto<MeshVertex> FromLandscapeMesh(StaticMeshDto owner, Ex
+             !weightmapColors.IsEmpty ? weightmapColors.Select(kvp => new MeshVertexColorDto(kvp.Key, kvp.Value)).ToArray() : null,
+             1.0f);
+     }
++
++    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> DiscoveredLandscapeLayers = new(StringComparer.OrdinalIgnoreCase);
++
++    internal static MeshLodDto<MeshVertex> FromFastLandscapeMesh(
++        StaticMeshDto owner,
++        ULandscapeComponent[] components,
++        int sizeQuads,
++        int requestedMipLevel,
++        out FBox bounds)
++    {
++        if (components.Length == 0 || sizeQuads <= 0)
++        {
++            bounds = new FBox();
++            return new MeshLodDto<MeshVertex>(owner, new ExportOptions(), 0, [], [], [], [], (MeshVertexColorDto[]?)null, 1.0f);
++        }
++
++        // Choose safe mip level so every component has at least 8x8 quads and mip exists in all heightmaps
++        var mipLevel = Math.Max(0, requestedMipLevel);
++        while (mipLevel > 0 && ((sizeQuads + 1) >> mipLevel) < 9)
++            mipLevel--;
++
++        foreach (var comp in components)
++        {
++            var hm = comp.GetHeightmap();
++            if (hm?.PlatformData?.Mips is { Length: > 0 } mips)
++                mipLevel = Math.Min(mipLevel, mips.Length - 1);
++            else
++                mipLevel = 0;
++        }
++
++        var compVerts = (sizeQuads + 1) >> mipLevel;
++        var compQuads = compVerts - 1;
++        var componentVertexCount = compVerts * compVerts;
++        var facesPerComponent = compQuads * compQuads * 2;
++
++        var vertices = new MeshVertex[components.Length * componentVertexCount];
++        var vertexColors = new FColor[components.Length * componentVertexCount];
++        var holeMask = new bool[components.Length * componentVertexCount];
++        var indices = new List<uint>(components.Length * facesPerComponent * 3);
++
++        var min = new FVector(float.MaxValue, float.MaxValue, float.MaxValue);
++        var max = new FVector(float.MinValue, float.MinValue, float.MinValue);
++        var hasValidVerts = false;
++
++        var defaultTangent = new FVector4(1f, 0f, 0f, 1f);
++        var biomeWeights = new FVector4[vertices.Length];
++        var invQuads = 1f / Math.Max(compQuads, 1);
++
++        for (var i = 0; i < components.Length; i++)
++        {
++            var comp = components[i];
++            if (comp.GetHeightmap() is null) continue;
++
++            FLandscapeComponentDataInterface cdi;
++            try
++            {
++                cdi = new FLandscapeComponentDataInterface(comp, mipLevel);
++            }
++            catch
++            {
++                continue;
++            }
++
++            // Sample weightmaps at the EXACT same mipLevel as geometry (1:1 per-vertex, zero blocky snapping!)
++            FLandscapeComponentDataInterface? weightCdi = null;
++            int weightCompVerts = compVerts;
++            var weightAllocs = comp.GetWeightmapLayerAllocations();
++            // Pre-classified layer metadata (computed ONCE per component instead of 65,536x per component!)
++            // baseChannel: 0=Grass, 1=Gravel, 2=Sand, 3=Mud, 4=Visibility
++            // biomeChannel: 0=None, 1=BiomeA(Cherry), 2=BiomeC(Teal), 3=BiomeD
++            int[]? layerBaseChannel = null;
++            int[]? layerBiomeChannel = null;
++
++            if (weightAllocs is { Length: > 0 })
++            {
++                try
++                {
++                    var wMip = mipLevel;
++                    var wTextures = comp.GetWeightmapTextures();
++                    foreach (var wt in wTextures)
++                    {
++                        if (wt?.PlatformData?.Mips is { Length: > 0 } wm)
++                            wMip = Math.Min(wMip, wm.Length - 1);
++                    }
++
++                    weightCdi = wMip == mipLevel ? cdi : new FLandscapeComponentDataInterface(comp, wMip);
++                    weightCdi.EnsureWeightmapTextureDataCache();
++                    weightCompVerts = (sizeQuads + 1) >> wMip;
++
++                    layerBaseChannel = new int[weightAllocs.Length];
++                    layerBiomeChannel = new int[weightAllocs.Length];
++                    for (var li = 0; li < weightAllocs.Length; li++)
++                    {
++                        var lName = weightAllocs[li].GetLayerName() ?? string.Empty;
++                        if (lName.Length > 0)
++                            DiscoveredLandscapeLayers.TryAdd(lName, 1);
++
++                        if (lName.Contains("Visibility", StringComparison.OrdinalIgnoreCase))
++                        {
++                            layerBaseChannel[li] = 4;
++                            continue;
++                        }
++
++                        var ln = lName.ToLowerInvariant();
++                        if (ln.Contains("biomea") || ln.Contains("cherry") || ln.Contains("blossom") || ln.Contains("pink") || ln.Contains("purple"))
++                            layerBiomeChannel[li] = 1;
++                        else if (ln.Contains("biomec") || ln.Contains("autumn") || ln.Contains("fall"))
++                            layerBiomeChannel[li] = 2;
++                        else if (ln.Contains("biomeb") || ln.Contains("biomed") || ln.Contains("forest") || ln.Contains("jungle"))
++                            layerBiomeChannel[li] = 3;
++
++                        if (ln.Contains("sand") || ln.Contains("beach") || ln.Contains("dune") || ln.Contains("desert") || ln.Contains("mesa"))
++                            layerBaseChannel[li] = 2;
++                        else if (ln.Contains("gravel") || ln.Contains("road") || ln.Contains("path") || ln.Contains("trail") || ln.Contains("asphalt") || ln.Contains("concrete") || ln.Contains("cobble") || ln.Contains("pebble") || ln.Contains("scree"))
++                            layerBaseChannel[li] = 1;
++                        else if (ln.Contains("mud") || ln.Contains("dirt") || ln.Contains("soil") || ln.Contains("swamp") || ln.Contains("ash") || ln.Contains("volcan") || ln.Contains("rock") || ln.Contains("cliff") || ln.Contains("stone"))
++                            layerBaseChannel[li] = 3;
++                        else
++                            layerBaseChannel[li] = 0;
++                    }
++                }
++                catch
++                {
++                    weightCdi = null;
++                }
++            }
++
++            var relLoc = cdi.Component.GetRelativeLocation();
++            var baseVert = i * componentVertexCount;
++
++            var localPositions = new FVector[componentVertexCount];
++            var sameWeightGrid = weightCompVerts == compVerts;
++            var wCoordScale = compVerts > 1 ? (float)(weightCompVerts - 1) / (compVerts - 1) : 1f;
++
++            for (var y = 0; y < compVerts; y++)
++            for (var x = 0; x < compVerts; x++)
++            {
++                var vi = x + y * compVerts;
++                var pos = cdi.GetLocalVertex(x, y) + relLoc;
++                localPositions[vi] = pos;
++
++                if (pos.X < min.X) min.X = pos.X;
++                if (pos.Y < min.Y) min.Y = pos.Y;
++                if (pos.Z < min.Z) min.Z = pos.Z;
++                if (pos.X > max.X) max.X = pos.X;
++                if (pos.Y > max.Y) max.Y = pos.Y;
++                if (pos.Z > max.Z) max.Z = pos.Z;
++                hasValidVerts = true;
++
++                // Ultra-fast zero-allocation weightmap sampling using pre-cached byte[] planes & pre-classified layer indices
++                if (weightCdi is not null && layerBaseChannel is not null && layerBiomeChannel is not null)
++                {
++                    float wGrass = 0, wGravel = 0, wSand = 0, wMud = 0;
++                    float wBiomeA = 0, wBiomeC = 0, wBiomeD = 0;
++
++                    if (sameWeightGrid)
++                    {
++                        weightCdi.VertexXYToTexelXYFast(x, y, out var tx0, out var ty0);
++                        for (var li = 0; li < layerBaseChannel.Length; li++)
++                        {
++                            var rawB = weightCdi.GetLayerWeightFast(tx0, ty0, li);
++                            if (rawB == 0) continue;
++                            var wf = rawB * (1f / 255f);
++                            var baseCh = layerBaseChannel[li];
++                            if (baseCh == 4)
++                            {
++                                // At Mip 0 use UE5's exact 25% visibility threshold (>=64);
++                                // at downsampled Mip 1..4 use >=24 so box-filtered pirate cave entrances stay open!
++                                var holeThresh = mipLevel == 0 ? 64 : 24;
++                                if (rawB >= holeThresh) holeMask[baseVert + vi] = true;
++                                continue;
++                            }
++                            switch (baseCh)
++                            {
++                                case 0: wGrass += wf; break;
++                                case 1: wGravel += wf; break;
++                                case 2: wSand += wf; break;
++                                case 3: wMud += wf; break;
++                            }
++                            switch (layerBiomeChannel[li])
++                            {
++                                case 1: wBiomeA += wf; break;
++                                case 2: wBiomeC += wf; break;
++                                case 3: wBiomeD += wf; break;
++                            }
++                        }
++                    }
++                    else
++                    {
++                        var fx = x * wCoordScale;
++                        var fy = y * wCoordScale;
++                        var x0 = Math.Clamp((int)fx, 0, weightCompVerts - 1);
++                        var y0 = Math.Clamp((int)fy, 0, weightCompVerts - 1);
++                        var x1 = Math.Min(x0 + 1, weightCompVerts - 1);
++                        var y1 = Math.Min(y0 + 1, weightCompVerts - 1);
++                        var tx = fx - x0;
++                        var ty = fy - y0;
++                        weightCdi.VertexXYToTexelXYFast(x0, y0, out var tx00, out var ty00);
++                        weightCdi.VertexXYToTexelXYFast(x1, y0, out var tx10, out var ty10);
++                        weightCdi.VertexXYToTexelXYFast(x0, y1, out var tx01, out var ty01);
++                        weightCdi.VertexXYToTexelXYFast(x1, y1, out var tx11, out var ty11);
++
++                        for (var li = 0; li < layerBaseChannel.Length; li++)
++                        {
++                            var w00 = weightCdi.GetLayerWeightFast(tx00, ty00, li);
++                            var w10 = weightCdi.GetLayerWeightFast(tx10, ty10, li);
++                            var w01 = weightCdi.GetLayerWeightFast(tx01, ty01, li);
++                            var w11 = weightCdi.GetLayerWeightFast(tx11, ty11, li);
++                            if ((w00 | w10 | w01 | w11) == 0) continue;
++
++                            var top = w00 + (w10 - w00) * tx;
++                            var bot = w01 + (w11 - w01) * tx;
++                            var wf = (top + (bot - top) * ty) * (1f / 255f);
++                            var baseCh = layerBaseChannel[li];
++                            if (baseCh == 4)
++                            {
++                                // Cut any coarse quad whose bilinear corners touch a box-filtered cave/cenote hole (>= 32)
++                                if (w00 >= 32 || w10 >= 32 || w01 >= 32 || w11 >= 32)
++                                    holeMask[baseVert + vi] = true;
++                                continue;
++                            }
++                            switch (baseCh)
++                            {
++                                case 0: wGrass += wf; break;
++                                case 1: wGravel += wf; break;
++                                case 2: wSand += wf; break;
++                                case 3: wMud += wf; break;
++                            }
++                            switch (layerBiomeChannel[li])
++                            {
++                                case 1: wBiomeA += wf; break;
++                                case 2: wBiomeC += wf; break;
++                                case 3: wBiomeD += wf; break;
++                            }
++                        }
++                    }
++
++                    // Any unpainted weight (< 1.0) belongs to the base grass/biome layer so subtle 5% road feathers never blow up
++                    var totalW = wGrass + wGravel + wSand + wMud;
++                    if (totalW < 1.0f)
++                    {
++                        wGrass += (1.0f - totalW);
++                        totalW = 1.0f;
++                    }
++
++                    var invW = 1f / totalW;
++                    // Pack raw 4-channel layer weights (R=Grass/Biome, G=Gravel/Roads, B=Sand/Desert, A=Mud/DarkEarth)
++                    // so the GPU shader can adjust contrast, blend sharpness, and per-layer weights in real time!
++                    vertexColors[baseVert + vi] = new FColor(
++                        (byte)Math.Clamp(wGrass * invW * 255f, 0f, 255f),
++                        (byte)Math.Clamp(wGravel * invW * 255f, 0f, 255f),
++                        (byte)Math.Clamp(wSand * invW * 255f, 0f, 255f),
++                        (byte)Math.Clamp(wMud * invW * 255f, 0f, 255f));
++                    biomeWeights[baseVert + vi] = new FVector4(
++                        Math.Clamp(wBiomeA, 0f, 1f),
++                        Math.Clamp(wBiomeC, 0f, 1f),
++                        Math.Clamp(wBiomeD, 0f, 1f),
++                        1f);
++                }
++                else
++                {
++                    vertexColors[baseVert + vi] = new FColor(255, 0, 0, 0);
++                    biomeWeights[baseVert + vi] = new FVector4(0f, 0f, 0f, 1f);
++                }
++            }
++
++            for (var y = 0; y < compVerts; y++)
++            for (var x = 0; x < compVerts; x++)
++            {
++                var vi = x + y * compVerts;
++                var pos = localPositions[vi];
++
++                var left = localPositions[Math.Max(x - 1, 0) + y * compVerts];
++                var right = localPositions[Math.Min(x + 1, compVerts - 1) + y * compVerts];
++                var up = localPositions[x + Math.Max(y - 1, 0) * compVerts];
++                var down = localPositions[x + Math.Min(y + 1, compVerts - 1) * compVerts];
++
++                var dx = right - left;
++                var dy = down - up;
++                var normal = dx ^ dy;
++                if (normal.Z < 0) normal = -normal;
++                normal.Normalize();
++                if (normal.ContainsNaN() || normal.SizeSquared() < 1e-6f)
++                    normal = FVector.UpVector;
++
++                var uv = new FMeshUVFloat(x * invQuads, y * invQuads);
++                vertices[baseVert + vi] = new MeshVertex(pos, normal, biomeWeights[baseVert + vi], uv);
++            }
++
++            // Emit quad triangles, skipping terrain visibility holes (caves/bunkers/cutouts)
++            for (var y = 0; y < compQuads; y++)
++            for (var x = 0; x < compQuads; x++)
++            {
++                var i1 = baseVert + x + y * compVerts;
++                var i2 = baseVert + (x + 1) + (y + 1) * compVerts;
++                var i3 = baseVert + (x + 1) + y * compVerts;
++                var i5 = baseVert + x + (y + 1) * compVerts;
++
++                if (holeMask[i1] || holeMask[i2] || holeMask[i3] || holeMask[i5])
++                    continue;
++
++                indices.Add((uint)i1);
++                indices.Add((uint)i2);
++                indices.Add((uint)i3);
++
++                indices.Add((uint)i1);
++                indices.Add((uint)i5);
++                indices.Add((uint)i2);
++            }
++        }
++
++        bounds = hasValidVerts ? new FBox(min, max) : new FBox();
++        var indexArray = indices.ToArray();
++        var sections = new[]
++        {
++            new MeshSectionDto(index: 0, firstIndex: 0, numFaces: indexArray.Length / 3, castShadow: false)
++        };
++
++        return new MeshLodDto<MeshVertex>(
++            owner,
++            new ExportOptions(),
++            0,
++            indexArray,
++            vertices,
++            sections,
++            [],
++            [new MeshVertexColorDto("LandscapeWeightColor", vertexColors)],
++            1.0f);
++    }
++
++    private static (float R, float G, float B, float Rough) GetLandscapeLayerColor(string? layerName)
++    {
++        if (string.IsNullOrWhiteSpace(layerName))
++            return (0.38f, 0.54f, 0.28f, 0.85f);
++
++        var n = layerName.ToLowerInvariant();
++
++        if (n.Contains("biomea"))
++            return (0.34f, 0.59f, 0.20f, 0.85f);
++        if (n.Contains("biomeb"))
++            return (0.28f, 0.52f, 0.19f, 0.86f);
++        if (n.Contains("biomec"))
++            return (0.44f, 0.58f, 0.22f, 0.85f);
++        if (n.Contains("biomed"))
++            return (0.36f, 0.56f, 0.23f, 0.85f);
++        if (n.Contains("snow") || n.Contains("tundra") || n.Contains("frost"))
++            return (0.86f, 0.90f, 0.94f, 0.62f);
++        if (n.Contains("ice") || n.Contains("glacier"))
++            return (0.70f, 0.85f, 0.94f, 0.25f);
++        if (n.Contains("asphalt") || n.Contains("tarmac") || n.Contains("pave"))
++            return (0.24f, 0.25f, 0.27f, 0.72f);
++        if (n.Contains("concrete") || n.Contains("sidewalk") || n.Contains("plaza"))
++            return (0.56f, 0.56f, 0.54f, 0.78f);
++        if (n.Contains("cobble") || n.Contains("brick") || n.Contains("tile"))
++            return (0.52f, 0.48f, 0.43f, 0.82f);
++        if (n.Contains("road") || n.Contains("path") || n.Contains("trail"))
++            return (0.64f, 0.54f, 0.38f, 0.88f);
++        if (n.Contains("gravel") || n.Contains("pebble") || n.Contains("rubble") || n.Contains("scree"))
++            return (0.58f, 0.52f, 0.42f, 0.88f);
++        if (n.Contains("cliff") || n.Contains("rock") || n.Contains("stone") || n.Contains("slate") || n.Contains("mountain"))
++            return (0.41f, 0.42f, 0.44f, 0.86f);
++        if (n.Contains("sand") || n.Contains("beach") || n.Contains("dune") || n.Contains("shore"))
++            return (0.78f, 0.69f, 0.48f, 0.84f);
++        if (n.Contains("desert") || n.Contains("mesa") || n.Contains("redrock") || n.Contains("canyon"))
++            return (0.70f, 0.44f, 0.27f, 0.86f);
++        if (n.Contains("mud") || n.Contains("swamp") || n.Contains("marsh") || n.Contains("wet"))
++            return (0.29f, 0.23f, 0.17f, 0.45f);
++        if (n.Contains("dirt") || n.Contains("soil") || n.Contains("earth") || n.Contains("clay") || n.Contains("farm") || n.Contains("mulch"))
++            return (0.48f, 0.37f, 0.25f, 0.90f);
++        if (n.Contains("autumn") || n.Contains("fall") || n.Contains("orange") || n.Contains("gold"))
++            return (0.68f, 0.46f, 0.22f, 0.84f);
++        if (n.Contains("cherry") || n.Contains("blossom") || n.Contains("pink"))
++            return (0.78f, 0.56f, 0.64f, 0.82f);
++        if (n.Contains("forest") || n.Contains("pine") || n.Contains("moss") || n.Contains("jungle") || n.Contains("fern"))
++            return (0.24f, 0.38f, 0.20f, 0.88f);
++        if (n.Contains("meadow") || n.Contains("field") || n.Contains("lawn") || n.Contains("clover") || n.Contains("flower"))
++            return (0.40f, 0.58f, 0.26f, 0.84f);
++        if (n.Contains("grass") || n.Contains("turf") || n.Contains("foliage") || n.Contains("lush"))
++            return (0.34f, 0.52f, 0.24f, 0.86f);
++        if (n.Contains("water") || n.Contains("river") || n.Contains("lake") || n.Contains("ocean") || n.Contains("sea"))
++            return (0.16f, 0.38f, 0.48f, 0.18f);
++        if (n.Contains("lava") || n.Contains("magma"))
++            return (0.78f, 0.24f, 0.08f, 0.40f);
++        if (n.Contains("ash") || n.Contains("char") || n.Contains("volcan") || n.Contains("burn"))
++            return (0.22f, 0.21f, 0.20f, 0.92f);
++
++        // Deterministic natural fallback color from layer name hash
++        var hash = Math.Abs(layerName.GetHashCode());
++        var hue = hash % 3;
++        return hue switch
++        {
++            0 => (0.36f, 0.50f, 0.26f, 0.86f), // green grass variant
++            1 => (0.46f, 0.39f, 0.30f, 0.88f), // earthy dirt/path variant
++            _ => (0.44f, 0.45f, 0.43f, 0.86f)  // stony gravel variant
++        };
++    }
+ }

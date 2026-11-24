@@ -49,6 +49,18 @@ public partial class ExportContext
     {
         if (mesh is null) return null;
 
+        if (Meta.ExportLocation.IsViewer)
+        {
+            // 3D Viewer resolves base staticMesh.Materials directly in StaticMeshRenderer via MaterialCache
+            return new T
+            {
+                Name = mesh.Name,
+                Path = mesh.GetPathName(),
+                NumLods = 1,
+                SourceMesh = mesh
+            };
+        }
+
         var exportOptions = includeDisabledMeshSections
             ? Meta.Settings.CreateExportOptions(includeDisabledMeshSections: true)
             : FileExportOptions;
@@ -66,7 +78,8 @@ public partial class ExportContext
             {
                 Name = mesh.Name,
                 Path = ExportMeshFiles(mesh, files),
-                NumLods = LodCount(convertedMesh)
+                NumLods = LodCount(convertedMesh),
+                SourceMesh = mesh
             };
 
             AddMeshMaterials(exportPart, convertedMesh);
@@ -88,6 +101,18 @@ public partial class ExportContext
     {
         if (mesh is null) return null;
 
+        if (Meta.ExportLocation.IsViewer)
+        {
+            // 3D Viewer resolves base staticMesh.Materials directly in StaticMeshRenderer via MaterialCache
+            return new T
+            {
+                Name = mesh.Name,
+                Path = mesh.GetPathName(),
+                NumLods = 1,
+                SourceMesh = mesh
+            };
+        }
+
         try
         {
             using var convertedMesh = new StaticMeshDto(mesh, FileExportOptions);
@@ -98,7 +123,8 @@ public partial class ExportContext
             {
                 Name = mesh.Name,
                 Path = ExportMeshFiles(mesh, files, embeddedAsset: mesh.Owner?.Name.SubstringAfterLast("/") != mesh.Name),
-                NumLods = LodCount(convertedMesh)
+                NumLods = LodCount(convertedMesh),
+                SourceMesh = mesh
             };
 
             AddMeshMaterials(exportPart, convertedMesh);
@@ -160,15 +186,88 @@ public partial class ExportContext
         return exportMesh;
     }
     
+    private static void AddOverrideMaterialPaths(UObject meshComponent, ExportMesh exportMesh)
+    {
+        // Walk component + template chain so sparse instance OverrideMaterials (e.g. [null, MatB]) inherit missing slots from template!
+        var slotMap = new Dictionary<int, string>();
+        UObject? current = meshComponent;
+        var depth = 0;
+        while (current is not null && depth++ < 8)
+        {
+            var prop = current.Properties.FirstOrDefault(p =>
+                p.Name.Text.Equals("OverrideMaterials", StringComparison.OrdinalIgnoreCase));
+            if (prop?.Tag?.GenericValue is global::CUE4Parse.UE4.Assets.Objects.UScriptArray arr)
+            {
+                for (var idx = 0; idx < arr.Properties.Count; idx++)
+                {
+                    if (slotMap.ContainsKey(idx)) continue;
+                    if (arr.Properties[idx]?.GenericValue is FPackageIndex { IsNull: false } pkgIdx)
+                    {
+                        var matPath = pkgIdx.ResolvedObject?.GetPathName();
+                        // Level-embedded UMaterialInstanceDynamic (e.g. ...PersistentLevel.Actor.StaticMeshComponent0.MID_MI_Street_Lamps_B_A_0)
+                        // cannot be loaded as a standalone package later; unwrap its Parent (already in memory!) to get the real MI_ asset path!
+                        if (!string.IsNullOrWhiteSpace(matPath) && matPath.Contains(":PersistentLevel.", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                var dynObj = pkgIdx.Load();
+                                var unwrapDepth = 0;
+                                while (dynObj is not null && unwrapDepth++ < 6)
+                                {
+                                    if (dynObj is UMaterialInstance mi && mi.Parent is { IsNull: false } parentIdx)
+                                    {
+                                        var parentPath = parentIdx.ResolvedObject?.GetPathName();
+                                        if (!string.IsNullOrWhiteSpace(parentPath) && !parentPath.Contains(":PersistentLevel.", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            matPath = parentPath;
+                                            break;
+                                        }
+                                        dynObj = parentIdx.Load();
+                                    }
+                                    else
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(matPath))
+                            slotMap[idx] = matPath;
+                    }
+                }
+            }
+            current = current.Template?.Load();
+        }
+
+        foreach (var (slot, matPath) in slotMap)
+        {
+            exportMesh.OverrideMaterials.Add(new ExportMaterial
+            {
+                Path = matPath,
+                Name = matPath.SubstringAfterLast('.'),
+                Slot = slot
+            });
+        }
+    }
+
     public ExportMesh? MeshComponent(UStaticMeshComponent meshComponent)
     {
         meshComponent.GatherTemplateProperties();
-        if (meshComponent.GetStaticMesh().LoadOrDefault<UStaticMesh>() is not { } mesh) return null;
+        if (LoadStaticMeshFast(meshComponent.GetStaticMesh()) is not { } mesh) return null;
 
         var exportMesh = meshComponent is USplineMeshComponent splineComp ? MeshComponent(splineComp) : Mesh(mesh);
         if (exportMesh is null) return null;
         
         SetMeshComponentTransforms(exportMesh, meshComponent);
+
+        if (Meta.ExportLocation.IsViewer)
+        {
+            // Fast path: record all override material path strings (incl. sparse/nullable arrays & template overrides) WITHOUT loading packages!
+            AddOverrideMaterialPaths(meshComponent, exportMesh);
+            return exportMesh;
+        }
 
         var overrideMaterials = meshComponent.GetOrDefault("OverrideMaterials", Array.Empty<UMaterialInterface?>());
         for (var idx = 0; idx < overrideMaterials.Length; idx++)
@@ -189,11 +288,18 @@ public partial class ExportContext
 
     public ExportMesh? MeshComponent(UInstancedStaticMeshComponent instanceComponent)
     {
-        var mesh = instanceComponent.GetOrDefault<UStaticMesh?>("StaticMesh");
+        instanceComponent.GatherTemplateProperties();
+        var mesh = LoadStaticMeshFast(instanceComponent.GetStaticMesh())
+                   ?? instanceComponent.GetOrDefault<UStaticMesh?>("StaticMesh");
         var exportMesh = Mesh(mesh);
         if (exportMesh is null) return null;
                 
         SetMeshComponentTransforms(exportMesh, instanceComponent);
+
+        if (Meta.ExportLocation.IsViewer)
+        {
+            AddOverrideMaterialPaths(instanceComponent, exportMesh);
+        }
 
         foreach (var instance in instanceComponent.PerInstanceSMData ?? [])
         {
@@ -211,6 +317,12 @@ public partial class ExportContext
     public T? MeshComponent<T>(USplineMeshComponent? mesh) where T : ExportMesh, new()
     {
         if (mesh is null) return null;
+
+        if (Meta.ExportLocation.IsViewer)
+        {
+            var staticMesh = LoadStaticMeshFast(mesh.GetStaticMesh());
+            return staticMesh is not null ? Mesh<T>(staticMesh) : null;
+        }
 
         try
         {

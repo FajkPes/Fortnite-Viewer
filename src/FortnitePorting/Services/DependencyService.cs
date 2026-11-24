@@ -45,7 +45,7 @@ public class DependencyService : IService
         
         VgmStreamFolder.Create();
         var file = Api.DownloadFile("https://github.com/vgmstream/vgmstream/releases/latest/download/vgmstream-win.zip", VgmStreamFolder);
-        if (!file.Exists || file.Length == 0) return;
+        if (file is null || !file.Exists || file.Length == 0) return;
         
         var zip = ZipFile.Open(file.FullName, ZipArchiveMode.Read);
         foreach (var zipFile in zip.Entries)

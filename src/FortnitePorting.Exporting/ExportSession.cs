@@ -56,7 +56,7 @@ public class ExportSession
         IExportFileMeta? fileMeta = null)
     {
         var primitiveType = exportType.PrimitiveType;
-        return primitiveType switch
+        BaseExport export = primitiveType switch
         {
             EPrimitiveExportType.Mesh => new MeshExport(displayName, asset, styles, exportType, Meta, fileMeta),
             EPrimitiveExportType.Texture => new TextureExport(displayName, asset, exportType, Meta, fileMeta),
@@ -67,6 +67,8 @@ public class ExportSession
             EPrimitiveExportType.Material => new MaterialExport(displayName, asset, exportType, Meta, fileMeta),
             _ => throw new NotImplementedException($"Exporting {primitiveType} assets is not supported yet.")
         };
+        export.SourceAsset = asset;
+        return export;
     }
 
     public MeshExport CreateCustomMeshExport(string name, MeshDefinition mesh, EExportType exportType)

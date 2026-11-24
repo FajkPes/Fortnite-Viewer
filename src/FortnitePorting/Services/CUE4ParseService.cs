@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -158,11 +159,36 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
         UpdateStatus(string.Empty);
         FinishedLoading = true;
         Progress = 0;
+
+        // Reclaim temporary startup parsing buffers (IoStore/USMAP/VFS init garbage) and trim Win32 working set
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        TrimStartupWorkingSet();
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+    private static void TrimStartupWorkingSet()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetCurrentProcess();
+            SetProcessWorkingSetSize(proc.Handle, (IntPtr)(-1), (IntPtr)(-1));
+        }
+        catch { }
+    }
+
+    private readonly SemaphoreSlim _assetRegistryLock = new(1, 1);
+    private bool _assetRegistryLoaded;
 
     public void Reset()
     {
         FinishedLoading = false;
+        _assetRegistryLoaded = false;
         Progress = 0;
         Status = "Loading Files";
 
@@ -189,13 +215,14 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
 
         if (!FinishedLoading) return;
 
-        if (AppSettings.Application.UseDefaultExportLoadType)
-            await AssetLoading.Load(AppSettings.Application.DefaultExportLoadType);
-
-        await Files.Initialize();
-        await FilesVM.Initialize();
-
+        // Lazy startup: AssetRegistry, Assets, Maps, and Files tree are loaded on-demand
+        // only when the user opens those tabs to keep startup fast and RAM minimal.
         App.TryFlushPendingUrlScheme();
+
+        if (SelfTestRunner.IsSelfTestRequested)
+        {
+            _ = TaskService.Run(SelfTestRunner.RunAsync);
+        }
     }
 
     public void UpdateStatus(string status)
@@ -541,34 +568,57 @@ public partial class CUE4ParseService : ObservableObject, IService, IResettable
     }
     
     
-    [LoadingStage("Loading Asset Registries", stage: 10, weight: 10)]
+    public async Task EnsureAssetRegistryLoadedAsync()
+    {
+        if (_assetRegistryLoaded || Provider is null) return;
+
+        await _assetRegistryLock.WaitAsync();
+        try
+        {
+            if (_assetRegistryLoaded || Provider is null) return;
+            await LoadAssetRegistries();
+            _assetRegistryLoaded = true;
+        }
+        finally
+        {
+            _assetRegistryLock.Release();
+        }
+    }
+
     private async Task LoadAssetRegistries()
     {
         var assetRegistries = Provider.Files
-            .Where(x => x.Key.Contains("AssetRegistry", StringComparison.OrdinalIgnoreCase))
+            .Where(x => x.Key.Contains("AssetRegistry", StringComparison.OrdinalIgnoreCase)
+                        && x.Key.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)
+                        && !x.Key.Contains("Editor", StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        
-        foreach (var (path, file) in assetRegistries)
-        {
-            if (!path.EndsWith(".bin")) continue;
-            if (path.Contains("Editor", StringComparison.OrdinalIgnoreCase)) continue;
 
-            UpdateStatus($"Loading {file.Path}");
-            var assetArchive = await file.SafeCreateReaderAsync();
-            if (assetArchive is null) continue;
+        UpdateStatus($"Loading {assetRegistries.Length} Asset Registries");
+        var results = new ConcurrentBag<FPartialAssetData[]>();
 
-            try
+        await Parallel.ForEachAsync(assetRegistries,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 8) },
+            async (entry, _) =>
             {
-                var assetRegistry = new FPartialAssetRegistryState(assetArchive);
-                AssetRegistry.AddRange(assetRegistry.PreallocatedAssetDataBuffers);
-                Log.Information("Loaded Asset Registry: {FilePath}", file.Path);
-            }
-            catch (Exception e)
-            {
-                Log.Warning("Failed to load asset registry: {FilePath}", file.Path);
-                Log.Error(e.ToString());
-            }
-        }
+                var (_, file) = entry;
+                var assetArchive = await file.SafeCreateReaderAsync();
+                if (assetArchive is null) return;
+
+                try
+                {
+                    var assetRegistry = new FPartialAssetRegistryState(assetArchive);
+                    results.Add(assetRegistry.PreallocatedAssetDataBuffers);
+                    Log.Information("Loaded Asset Registry: {FilePath}", file.Path);
+                }
+                catch (Exception e)
+                {
+                    Log.Warning("Failed to load asset registry: {FilePath}", file.Path);
+                    Log.Error(e.ToString());
+                }
+            });
+
+        foreach (var buffer in results)
+            AssetRegistry.AddRange(buffer);
     }
 
     private async Task<string> GetTocPath(EFortniteVersion loadingType)

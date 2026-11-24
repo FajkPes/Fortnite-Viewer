@@ -30,6 +30,8 @@ public partial class FilePickerWindow : WindowBase<FilePickerWindowModel>
 
     public static async Task<string[]?> OpenBrowserAsync(string windowName = "File Picker", string? startPath = null)
     {
+        await Files.Initialize();
+
         var taskSource = new TaskCompletionSource<string[]>();
         
         await TaskService.RunDispatcherAsync(() =>

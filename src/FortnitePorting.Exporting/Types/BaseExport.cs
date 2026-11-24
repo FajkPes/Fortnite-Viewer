@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using CUE4Parse.UE4.Assets.Exports;
 using FortnitePorting.Exporting.Models;
 using FortnitePorting.Models;
 using Newtonsoft.Json;
@@ -12,6 +13,7 @@ public class BaseExport
     public EExportType Type;
     public EPrimitiveExportType PrimitiveType => Type.PrimitiveType;
 
+    [JsonIgnore] public UObject? SourceAsset;
     [JsonIgnore] public List<string> FolderPaths = [];
 
     protected Context.ExportContext Context;

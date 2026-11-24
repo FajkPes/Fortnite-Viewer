@@ -32,6 +32,7 @@ using FortnitePorting.Models.Assets.Custom;
 using FortnitePorting.Providers;
 using FortnitePorting.ViewModels;
 using FortnitePorting.Views;
+using FortnitePorting.Windows;
 using Serilog;
 using BaseAssetInfo = FortnitePorting.Models.Assets.Base.BaseAssetInfo;
 
@@ -82,7 +83,14 @@ public class ExportService(
             var session = CreateSession(metaData);
             var serverType = metaData.ExportLocation.ServerType;
 
-            if (serverType is EExportServerType.None)
+            if (metaData.ExportLocation is EExportLocation.Viewer)
+            {
+                var exportData = await session.RunAsync(() => exportFunction(session));
+                if (metaData.CancellationToken.IsCancellationRequested) return;
+
+                TaskService.PostDispatcher(() => OpenExportsInViewer(exportData.Exports));
+            }
+            else if (serverType is EExportServerType.None)
             {
                 var exportedFolders = new HashSet<string>();
                 foreach (var export in exportFunction(session))
@@ -121,6 +129,40 @@ public class ExportService(
         return exportedProperly;
     }
 
+    public async Task<MeshExport[]> ExportWorldChunkForViewerAsync(IReadOnlyList<UObject> worlds, ExportDataMeta metaData)
+    {
+        if (worlds.Count == 0 || metaData.CancellationToken.IsCancellationRequested)
+            return [];
+
+        return await Task.Run(async () =>
+        {
+            var results = new MeshExport?[worlds.Count];
+            var workers = Math.Min(worlds.Count, Math.Clamp(Environment.ProcessorCount - 1, 4, 8));
+
+            // Export all cells in the chunk in PARALLEL across CPU cores (each cell uses its own ExportContext!)
+            Parallel.For(0, worlds.Count, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = workers,
+                CancellationToken = metaData.CancellationToken
+            }, i =>
+            {
+                var w = worlds[i];
+                var session = CreateSession(metaData);
+                if (session.CreateExport(w.Name, w, EExportType.World, [], null) is MeshExport me)
+                    results[i] = me;
+            });
+
+            var list = new List<MeshExport>(worlds.Count);
+            foreach (var me in results)
+            {
+                if (me is null) continue;
+                await me.WaitForExports();
+                list.Add(me);
+            }
+            return list.ToArray();
+        });
+    }
+
     public async Task<bool> Export(IEnumerable<BaseAssetInfo> assets, ExportDataMeta metaData)
     {
         return await Export(session => assets.Select(baseAssetInfo =>
@@ -153,8 +195,106 @@ public class ExportService(
 
     public async Task<bool> Export(IEnumerable<UObject> assets, EExportType type, ExportDataMeta metaData)
     {
-        return await Export(session => assets.Select(asset =>
-            CreateExportWithProgress(session, asset.Name, asset, type, [], metaData)), metaData);
+        var list = assets.ToList();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        // Multi-core parallel export fast path for 3D Viewer multi-cell worlds (uses all CPU cores!)
+        if (metaData.ExportLocation.IsViewer && list.Count > 1)
+        {
+            var exportedProperly = false;
+            await TaskService.RunAsync(async () =>
+            {
+                var session = CreateSession(metaData);
+                var results = new BaseExport?[list.Count];
+                var completed = 0;
+                var lastUiTick = 0L;
+                var totalSysRam = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+                var isLowRamPc = totalSysRam > 0 && totalSysRam <= 18L * 1024 * 1024 * 1024; // <= 16-18 GB PC
+                var ramBudgetBytes = totalSysRam > 0 ? (long)(totalSysRam * 0.72) : 12L * 1024 * 1024 * 1024;
+                var workers = isLowRamPc
+                    ? Math.Clamp(Environment.ProcessorCount / 2, 4, 8)
+                    : Math.Clamp(Environment.ProcessorCount, 4, 16);
+                const string batchId = "viewer-parallel-world-export";
+                var baseTitle = list[0].Name;
+                info.Message($"{baseTitle} (0/{list.Count} • 0% • 0:00)", $"Parallel export ({workers} threads)...", id: batchId, autoClose: false);
+
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        Parallel.For(0, list.Count, new ParallelOptions
+                        {
+                            MaxDegreeOfParallelism = workers,
+                            CancellationToken = metaData.CancellationToken
+                        }, i =>
+                        {
+                            var asset = list[i];
+                            try
+                            {
+                                results[i] = session.CreateExport(asset.Name, asset, type, [], null);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch (Exception ex)
+                            {
+                                Log.Warning("Parallel export skipped cell {Name}: {Message}", asset.Name, ex.Message);
+                            }
+
+                            var done = System.Threading.Interlocked.Increment(ref completed);
+                            // 80% System RAM Budget guard: if managed heap approaches budget (or on 16GB PCs every 45 cells), run fast Gen2 GC
+                            if (done % 45 == 0 && GC.GetTotalMemory(false) > ramBudgetBytes / 2)
+                            {
+                                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+                            }
+                            var now = Environment.TickCount64;
+                            var prev = System.Threading.Volatile.Read(ref lastUiTick);
+                            if (done == list.Count || now - prev >= 80)
+                            {
+                                System.Threading.Interlocked.Exchange(ref lastUiTick, now);
+                                var pct = (int)(done * 100L / list.Count);
+                                info.UpdateMessage(batchId, $"{baseTitle} ({done}/{list.Count} • {pct}% • {sw.Elapsed:m\\:ss} • {workers}T)");
+                                info.UpdateMessageProgress(batchId, done, list.Count);
+                            }
+                        });
+                    }, metaData.CancellationToken);
+
+                    if (metaData.CancellationToken.IsCancellationRequested) return;
+
+                    var exports = results.Where(r => r is not null).Cast<BaseExport>().ToArray();
+                    foreach (var exp in exports)
+                        await exp.WaitForExports();
+
+                    if (metaData.CancellationToken.IsCancellationRequested) return;
+
+                    Log.Information("Parallel Viewer export finished {Count} cells in {Ms} ms using {Threads} threads",
+                        exports.Length, sw.ElapsedMilliseconds, workers);
+
+                    TaskService.PostDispatcher(() => OpenExportsInViewer(exports));
+                    exportedProperly = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    exportedProperly = false;
+                }
+                finally
+                {
+                    info.CloseMessage(id: batchId);
+                }
+            });
+
+            return exportedProperly;
+        }
+
+        return await Export(session => list.Select((asset, i) =>
+        {
+            var pct = list.Count > 0 ? (int)((i + 1) * 100L / list.Count) : 100;
+            var label = list.Count > 1
+                ? $"{asset.Name} ({i + 1}/{list.Count} • {pct}% • {sw.Elapsed:m\\:ss})"
+                : asset.Name;
+            return CreateExportWithProgress(session, label, asset, type, [], metaData);
+        }), metaData);
     }
 
     public async Task<bool> Export(UObject asset, EExportType type, ExportDataMeta metaData)
@@ -244,11 +384,18 @@ public class ExportService(
         var path = asset.GetPathName();
         info.Message(displayName, asset.Name, id: path, autoClose: false);
 
+        var lastUiUpdateTick = 0L;
         ExportProgressUpdate updateDelegate = (name, current, total) =>
         {
+            var now = Environment.TickCount64;
+            if (current > 1 && current < total && now - lastUiUpdateTick < 80)
+                return;
+            lastUiUpdateTick = now;
+
             info.UpdateMessage(path, name);
             info.UpdateMessageProgress(path, current, total);
-            Log.Information("{DisplayName} - {Current} / {Total}: {Name}", displayName, current, total, name);
+            if (!metaData.ExportLocation.IsViewer || total <= 20)
+                Log.Information("{DisplayName} - {Current} / {Total}: {Name}", displayName, current, total, name);
         };
 
         metaData.UpdateProgress += updateDelegate;
@@ -261,6 +408,44 @@ public class ExportService(
         {
             info.CloseMessage(id: path);
             metaData.UpdateProgress -= updateDelegate;
+        }
+    }
+
+    private void OpenExportsInViewer(BaseExport[] exports)
+    {
+        if (exports.Length == 0)
+        {
+            info.Message("3D Viewer", "No exportable assets were found for the selection.",
+                severity: InfoBarSeverity.Warning);
+            return;
+        }
+
+        var meshExports = exports.OfType<MeshExport>().ToArray();
+        if (meshExports.Length > 0)
+        {
+            ModelPreviewWindow.PreviewExports(meshExports);
+        }
+
+        foreach (var animExport in exports.OfType<AnimExport>())
+        {
+            if (animExport.SourceAnimation is not { } animAsset) continue;
+            if (!ModelPreviewWindow.TryApplyAnimation(animAsset))
+            {
+                info.Message("3D Viewer", "Open a character or skeletal mesh in the 3D Viewer first to play this animation.",
+                    severity: InfoBarSeverity.Informational);
+            }
+        }
+
+        foreach (var texExport in exports.OfType<TextureExport>())
+        {
+            if (texExport.SourceAsset is UTexture tex)
+                TexturePreviewWindow.Preview(texExport.Name, tex);
+        }
+
+        foreach (var matExport in exports.OfType<MaterialExport>())
+        {
+            if (matExport.SourceAsset is not null)
+                MaterialPreviewWindow.Preview(matExport.SourceAsset);
         }
     }
 

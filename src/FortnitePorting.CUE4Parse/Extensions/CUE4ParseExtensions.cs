@@ -56,11 +56,16 @@ public static class CUE4ParseExtensions
         }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, System.Reflection.FieldInfo[]> CachedTypeFields = new();
+
     extension<T>(T obj) where T : UObject
     {
         public void GatherTemplateProperties()
         {
+            if (obj.Template is null) return;
+
             var current = obj;
+            HashSet<string>? addedNames = null;
             while (true)
             {
                 current = current.Template?.Load<T>();
@@ -68,18 +73,33 @@ public static class CUE4ParseExtensions
 
                 foreach (var property in current.Properties)
                 {
-                    if (obj.Properties.Any(prop => prop.Name.Text.Equals(property.Name.Text))) continue;
+                    var exists = false;
+                    for (var i = 0; i < obj.Properties.Count; i++)
+                    {
+                        var prop = obj.Properties[i];
+                        if (prop.ArrayIndex == property.ArrayIndex && prop.Name.Text.Equals(property.Name.Text))
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (exists) continue;
 
                     obj.Properties.Add(property);
+                    addedNames ??= new HashSet<string>(StringComparer.Ordinal);
+                    addedNames.Add(property.Name.Text);
                 }
 
                 if (current.Template is null) break;
             }
 
-            var fields = obj.GetType().GetFields();
+            if (addedNames is null) return;
+
+            var fields = CachedTypeFields.GetOrAdd(obj.GetType(), static t =>
+                t.GetFields().Where(f => f.DeclaringType != typeof(UObject)).ToArray());
             foreach (var field in fields)
             {
-                if (field.DeclaringType == typeof(UObject)) continue;
+                if (!addedNames.Contains(field.Name)) continue;
 
                 var targetProperty = obj.Properties.FirstOrDefault(prop => prop.Name.Text.Equals(field.Name));
                 if (targetProperty is null) continue;
@@ -179,7 +199,14 @@ public static class CUE4ParseExtensions
 
         public T? LoadOrDefault<T>(T def = default) where T : UObject
         {
-            return packageIndex.LoadOrDefaultAsync(def).ConfigureAwait(false).GetAwaiter().GetResult();
+            try
+            {
+                return packageIndex.TryLoad<T>(out var obj) ? obj : def;
+            }
+            catch (Exception)
+            {
+                return def;
+            }
         }
     }
 
@@ -199,7 +226,14 @@ public static class CUE4ParseExtensions
 
         public T? LoadOrDefault<T>(T def = default) where T : UObject
         {
-            return Task.Run(async () => await packageIndex.LoadOrDefaultAsync(def)).Result;
+            try
+            {
+                return packageIndex.TryLoad<T>(out var obj) ? obj : def;
+            }
+            catch (Exception)
+            {
+                return def;
+            }
         }
     }
 

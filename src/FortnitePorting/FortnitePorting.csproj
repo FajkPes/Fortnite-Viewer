@@ -12,6 +12,8 @@
         <PublishSingleFile>true</PublishSingleFile>
         <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
         <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+        <TieredPGO>true</TieredPGO>
+        <ServerGarbageCollection>false</ServerGarbageCollection>
     </PropertyGroup>
     
     <PropertyGroup>

@@ -102,12 +102,24 @@ public partial class FilesViewModel(
             DataExportLocation = defaultLocation;
 
         if (_ueParse.Provider is null) return;
+        await _files.Initialize();
         Context.Initialize();
     }
 
     public override async Task OnViewOpened()
     {
         _discord.Update($"Browsing {_ueParse.Provider.Files.Count:N0} Files");
+        if (_ueParse.Provider is not null)
+        {
+            await _files.Initialize();
+            Context.Initialize();
+        }
+    }
+
+    public override async Task OnViewExited()
+    {
+        _files.CancelLoading();
+        await base.OnViewExited();
     }
 
     public void JumpTo(string path)

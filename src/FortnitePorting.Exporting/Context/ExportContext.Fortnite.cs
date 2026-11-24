@@ -220,10 +220,14 @@ public partial class ExportContext
         var exportTextureData = new ExportTextureData
         {
             Index = index,
-            Path = textureData.GetPathName()
+            Path = textureData.GetPathName(),
+            SourceTextureData = Meta.ExportLocation.IsViewer ? null : textureData
         };
         
         exportTextureData.Hash = exportTextureData.Path.GetHashCode();
+
+        if (Meta.ExportLocation.IsViewer)
+            return exportTextureData;
 
         exportTextureData.Diffuse = Texture(textureData.Diffuse.Load<UTexture2D>());
         exportTextureData.Normal = Texture(textureData.Normal.Load<UTexture2D>());

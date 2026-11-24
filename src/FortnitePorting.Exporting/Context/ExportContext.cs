@@ -96,6 +96,9 @@ public partial class ExportContext
             if (isNanite) assetName += "_Nanite";
             returnValue = $"{asset.Owner.Name}/{assetName}.{assetName}";
         }
+
+        if (Meta.ExportLocation.IsViewer)
+            return returnValue;
         
         var shouldExport = asset switch
         {

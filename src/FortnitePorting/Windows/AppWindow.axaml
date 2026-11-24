@@ -90,11 +90,19 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="{ext:Space 2}" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            
-                            <controls:ContentCard Grid.Row="0" Margin="{ext:Space 0, 0, 0, 2}"
+
+                            <Button Grid.Row="0" Margin="{ext:Space 0, 0, 0, 1}"
+                                    HorizontalAlignment="Stretch"
+                                    IsVisible="{Binding UEParse.FinishedLoading}"
+                                    Command="{Binding UnloadOtherTabsCommand}"
+                                    ToolTip.Tip="Unload all inactive tabs (Files, Maps, Assets) and compact RAM"
+                                    Content="{controls:IconText 'Free Unused RAM', Broom}" />
+
+                            <controls:ContentCard Grid.Row="1" Margin="{ext:Space 0, 0, 0, 2}"
                                                   IsVisible="{Binding UpdateVersion, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <Grid ColumnDefinitions="* 8 Auto" Margin="{ext:Space 2, 1}">
                                     <StackPanel Grid.Column="0" Spacing="{ext:Space 0.5}" VerticalAlignment="Center">
@@ -109,9 +117,9 @@
                                 </Grid>
                             </controls:ContentCard>
 
-                            <sidebar:SidebarItemSeparator Grid.Row="1" />
+                            <sidebar:SidebarItemSeparator Grid.Row="2" />
 
-                            <Grid Grid.Row="3"
+                            <Grid Grid.Row="4"
                                   ColumnDefinitions="* Auto"
                                   IsVisible="{Binding Settings.Account.SupaBase.IsLoggedIn}">
                                 <Grid Grid.Column="0" ColumnDefinitions="Auto *">
@@ -144,7 +152,7 @@
                                         Command="{Binding OpenSettingsCommand}" />
                             </Grid>
 
-                            <Grid Grid.Row="3" ColumnDefinitions="* Auto"
+                            <Grid Grid.Row="4" ColumnDefinitions="* Auto"
                                   IsVisible="{Binding !Settings.Account.SupaBase.IsLoggedIn}">
                                 <Button Grid.Column="0"
                                         Content="{controls:ImageText 'Sign In', 'avares://FortnitePorting/Assets/Icons/Discord.png'}"

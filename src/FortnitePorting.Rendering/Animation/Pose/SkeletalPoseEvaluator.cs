@@ -4,6 +4,7 @@ using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Objects.Core.Math;
 using FortnitePorting.Rendering.Animation.Montage;
 using CUE4Parse_Conversion.Writers.ActorX.Structs.Animations;
+using FortnitePorting.Rendering.Core;
 using FortnitePorting.Rendering.Extensions;
 
 namespace FortnitePorting.Rendering.Animation.Pose;
@@ -19,7 +20,11 @@ public partial class SkeletalPoseEvaluator
     private readonly Matrix4[] _modelMatrices;
     private readonly Matrix4[] _skinMatrices;
     private readonly FTransform[] _localPose;
+    private readonly bool[] _isHeadDescendant;
     private int[] _trackRemap = [];
+    private EBoneTranslationRetargetingMode[] _retargetModes = [];
+    private FVector[] _skelRefTranslations = [];
+    private bool[] _hasSkelRefTranslation = [];
 
     public List<AnimMontageSection> MontageSections = [];
     private int _montageSectionIndex;
@@ -65,6 +70,7 @@ public partial class SkeletalPoseEvaluator
         _modelMatrices = new Matrix4[boneCount];
         _skinMatrices = new Matrix4[boneCount];
         _localPose = new FTransform[boneCount];
+        _isHeadDescendant = new bool[boneCount];
         _trackRemap = new int[boneCount];
         Array.Fill(_trackRemap, -1);
 
@@ -91,6 +97,20 @@ public partial class SkeletalPoseEvaluator
             _modelMatrices[i] = bindMatrix;
             _inverseBindPose[i] = Matrix4.Invert(bindMatrix);
             _skinMatrices[i] = Matrix4.Identity;
+
+            // Mark descendants of "head" / "faceAttach" (excluding "head" itself)
+            // so body-only animations don't distort per-character facial rigs.
+            var p = _parentIndices[i];
+            while (p >= 0 && p < boneCount)
+            {
+                if (_boneNames[p].Equals("head", StringComparison.OrdinalIgnoreCase)
+                    || _boneNames[p].Equals("faceAttach", StringComparison.OrdinalIgnoreCase))
+                {
+                    _isHeadDescendant[i] = true;
+                    break;
+                }
+                p = _parentIndices[p];
+            }
         }
     }
 
@@ -133,6 +153,7 @@ public partial class SkeletalPoseEvaluator
     public void Play(UAnimationAsset animation, USkeleton animationSkeleton, bool loop = true, float speed = 1f)
     {
         ClearMontageState();
+        BuildRetargetData(animationSkeleton);
         Speed = speed;
         IsPlaying = true;
         Time = 0f;
@@ -275,10 +296,14 @@ public partial class SkeletalPoseEvaluator
         var frameCount = Math.Max(Sequence.NumFrames, 1);
         var trackCount = Sequence.Tracks.Count;
 
+        var allowFacial = Scene.CurrentRenderSettings.FacialAnimations;
         for (var boneIndex = 0; boneIndex < BoneCount; boneIndex++)
         {
             var localTransform = (FTransform) _refLocalPose[boneIndex].Clone();
-            var trackIndex = boneIndex < _trackRemap.Length ? _trackRemap[boneIndex] : -1;
+            var boneName = _boneNames[boneIndex];
+            var isFacialBone = _isHeadDescendant[boneIndex]
+                               || boneName.StartsWith("FACIAL_", StringComparison.OrdinalIgnoreCase);
+            var trackIndex = (!isFacialBone || allowFacial) && boneIndex < _trackRemap.Length ? _trackRemap[boneIndex] : -1;
 
             if (trackIndex >= 0 && trackIndex < trackCount)
             {
@@ -292,6 +317,8 @@ public partial class SkeletalPoseEvaluator
                     if (scale.Equals(FVector.ZeroVector))
                         scale = FVector.OneVector;
                     rotation.Normalize();
+
+                    position = RetargetTranslation(boneIndex, position);
                     localTransform = new FTransform(rotation, position, scale);
                 }
             }
@@ -308,6 +335,74 @@ public partial class SkeletalPoseEvaluator
             _modelMatrices[i] = poseMatrix;
             _skinMatrices[i] = _inverseBindPose[i] * poseMatrix;
         }
+    }
+
+    private void BuildRetargetData(USkeleton animationSkeleton)
+    {
+        _retargetModes = new EBoneTranslationRetargetingMode[BoneCount];
+        _skelRefTranslations = new FVector[BoneCount];
+        _hasSkelRefTranslation = new bool[BoneCount];
+        Array.Fill(_retargetModes, EBoneTranslationRetargetingMode.Skeleton);
+
+        var boneInfo = animationSkeleton.ReferenceSkeleton.FinalRefBoneInfo;
+        var bonePose = animationSkeleton.ReferenceSkeleton.FinalRefBonePose;
+        var boneTree = animationSkeleton.BoneTree;
+
+        var skelLookup = new Dictionary<string, int>(boneInfo.Length, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < boneInfo.Length; i++)
+            skelLookup[boneInfo[i].Name.Text] = i;
+
+        for (var meshBoneIndex = 0; meshBoneIndex < BoneCount; meshBoneIndex++)
+        {
+            var boneName = _boneNames[meshBoneIndex];
+            if (skelLookup.TryGetValue(boneName, out var skelIdx))
+            {
+                if (boneTree is not null && skelIdx < boneTree.Length)
+                    _retargetModes[meshBoneIndex] = boneTree[skelIdx];
+                else if (boneName.Equals("root", StringComparison.OrdinalIgnoreCase)
+                         || boneName.Equals("pelvis", StringComparison.OrdinalIgnoreCase))
+                    _retargetModes[meshBoneIndex] = EBoneTranslationRetargetingMode.Animation;
+
+                if (bonePose is not null && skelIdx < bonePose.Length)
+                {
+                    _skelRefTranslations[meshBoneIndex] = bonePose[skelIdx].Translation;
+                    _hasSkelRefTranslation[meshBoneIndex] = true;
+                }
+            }
+
+            // Never allow raw cross-skeleton absolute translation on facial bones
+            if (boneName.StartsWith("FACIAL_", StringComparison.OrdinalIgnoreCase)
+                && _retargetModes[meshBoneIndex] == EBoneTranslationRetargetingMode.Animation)
+            {
+                _retargetModes[meshBoneIndex] = EBoneTranslationRetargetingMode.Skeleton;
+            }
+        }
+    }
+
+    private FVector RetargetTranslation(int boneIndex, FVector animPosition)
+    {
+        var refPos = _refLocalPose[boneIndex].Translation;
+        var mode = boneIndex < _retargetModes.Length
+            ? _retargetModes[boneIndex]
+            : EBoneTranslationRetargetingMode.Skeleton;
+
+        return mode switch
+        {
+            EBoneTranslationRetargetingMode.Animation => animPosition,
+            EBoneTranslationRetargetingMode.AnimationScaled when _hasSkelRefTranslation[boneIndex] =>
+                ScaleTranslation(animPosition, refPos, _skelRefTranslations[boneIndex]),
+            EBoneTranslationRetargetingMode.AnimationRelative when _hasSkelRefTranslation[boneIndex] =>
+                refPos + (animPosition - _skelRefTranslations[boneIndex]),
+            _ => refPos
+        };
+    }
+
+    private static FVector ScaleTranslation(FVector animPos, FVector meshRefPos, FVector skelRefPos)
+    {
+        var skelLen = skelRefPos.Size();
+        if (skelLen <= 1e-4f) return meshRefPos;
+        var meshLen = meshRefPos.Size();
+        return animPos * (meshLen / skelLen);
     }
 
     private void ApplyPlaybackRange(AnimPlaybackRange range)

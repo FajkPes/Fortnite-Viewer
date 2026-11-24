@@ -4,6 +4,7 @@ using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using FortnitePorting.Rendering.Animation.Pose;
+using FortnitePorting.Rendering.Cache;
 using FortnitePorting.Rendering.Components.Rendering;
 using FortnitePorting.Rendering.Data.Buffers;
 using FortnitePorting.Rendering.Data.Programs;
@@ -24,10 +25,16 @@ public class SkeletalMeshRenderer : MeshRenderer
     public event Action<float>? AfterAnimationUpdate;
 
     private SSBO<Matrix4> _boneBuffer = new();
+    private bool _isBoneBufferInitialized;
     private Matrix4[] _uploadBones = [];
 
-    public SkeletalMeshRenderer(USkeletalMesh skeletalMesh, UAnimationAsset? animation = null, int lodLevel = 0)
-        : base(new ShaderProgram("skinned", "shader"))
+    public SkeletalMeshRenderer(
+        USkeletalMesh skeletalMesh,
+        UAnimationAsset? animation = null,
+        int lodLevel = 0,
+        Dictionary<int, UMaterialInterface>? overrideMaterials = null,
+        Dictionary<string, UMaterialInterface>? swapMaterials = null)
+        : base(ShaderProgram.GetOrCreate("skinned", "shader"))
     {
         using var convertedMesh = new SkeletalMeshDto(skeletalMesh, SharedExportOptions.Default);
         if (convertedMesh.LODs.Count == 0)
@@ -74,25 +81,37 @@ public class SkeletalMeshRenderer : MeshRenderer
         Vertices = buildVertices.ToArray();
 
         var sections = lod.Sections;
-        Materials = new RenderMaterial[sections.Length];
+        var maxMatIndex = sections.Length > 0 ? sections.Max(s => s.MaterialIndex) + 1 : 0;
+        Materials = new RenderMaterial[Math.Max(sections.Length, maxMatIndex)];
+        for (var i = 0; i < Materials.Length; i++)
+            Materials[i] = new RenderMaterial();
 
         for (var sectionIndex = 0; sectionIndex < sections.Length; sectionIndex++)
         {
             var section = sections[sectionIndex];
             Sections.Add(new Section(section.MaterialIndex, section.NumFaces * 3, section.FirstIndex));
 
-            if (skeletalMesh.Materials[section.MaterialIndex]?.TryLoad(out var sectionMaterial) ?? false)
+            UMaterialInterface? resolvedMaterial = null;
+            if (overrideMaterials is not null && overrideMaterials.TryGetValue(section.MaterialIndex, out var slotOverride))
             {
-                Materials[sectionIndex] = sectionMaterial switch
-                {
-                    UMaterialInstanceConstant materialInstance => new RenderMaterial(materialInstance),
-                    UMaterial material => new RenderMaterial(material),
-                    _ => new RenderMaterial()
-                };
+                resolvedMaterial = slotOverride;
             }
-            else
+            else if (section.MaterialIndex >= 0 && section.MaterialIndex < skeletalMesh.Materials.Length
+                     && (skeletalMesh.Materials[section.MaterialIndex]?.TryLoad(out var sectionMaterial) ?? false)
+                     && sectionMaterial is UMaterialInterface matInterface)
             {
-                Materials[sectionIndex] = new RenderMaterial();
+                resolvedMaterial = matInterface;
+            }
+
+            if (resolvedMaterial is not null && swapMaterials is not null
+                && swapMaterials.TryGetValue(resolvedMaterial.Name, out var swapped))
+            {
+                resolvedMaterial = swapped;
+            }
+
+            if (resolvedMaterial is not null)
+            {
+                Materials[section.MaterialIndex] = MaterialCache.GetOrCreate(resolvedMaterial);
             }
         }
 
@@ -151,7 +170,8 @@ public class SkeletalMeshRenderer : MeshRenderer
         base.Initialize();
 
         _boneBuffer.Generate();
-        UploadBoneMatrices(_uploadBones);
+        _isBoneBufferInitialized = true;
+        UploadBoneMatrices(Pose.SkinMatrices);
 
         foreach (var material in Materials)
         {
@@ -184,7 +204,8 @@ public class SkeletalMeshRenderer : MeshRenderer
         for (var i = 0; i < skinMatrices.Length; i++)
             _uploadBones[i] = Matrix4.Transpose(skinMatrices[i]);
 
-        _boneBuffer.Fill(_uploadBones);
+        if (_isBoneBufferInitialized)
+            _boneBuffer.Fill(_uploadBones);
     }
 
     protected override void BuildMesh()
@@ -207,27 +228,41 @@ public class SkeletalMeshRenderer : MeshRenderer
         base.RenderShader(camera);
 
         _boneBuffer.BindBufferBase();
-
-        foreach (var section in Sections)
-        {
-            Materials[section.MaterialIndex].Bind();
-        }
     }
 
     protected override void RenderGeometry(CameraComponent camera)
     {
+        if (IndexCount == 0 || Sections.Count == 0) return;
+
         VertexArray.Bind();
+        var globalCull = Core.Scene.CurrentRenderSettings.BackfaceCulling;
 
         foreach (var section in Sections)
         {
+            var twoSided = false;
+            if (Materials.Length > 0)
+            {
+                var mat = Materials[Math.Clamp(section.MaterialIndex, 0, Materials.Length - 1)];
+                twoSided = mat.IsMasked || mat.IsTranslucent;
+                if (twoSided && globalCull)
+                    GL.Disable(EnableCap.CullFace);
+                mat.SetUniforms(Shader);
+                mat.Bind();
+            }
             GL.DrawElements(PrimitiveType.Triangles, section.FaceCount, DrawElementsType.UnsignedInt, section.FirstFaceIndexPtr);
+            if (twoSided && globalCull)
+                GL.Enable(EnableCap.CullFace);
         }
     }
 
     public override void Destroy()
     {
         base.Destroy();
-        _boneBuffer.Delete();
+        if (_isBoneBufferInitialized)
+        {
+            _boneBuffer.Delete();
+            _isBoneBufferInitialized = false;
+        }
     }
 
     private static void PackInfluences(SkinnedMeshVertex vertex, List<float> buildVertices)

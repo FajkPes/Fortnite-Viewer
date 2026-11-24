@@ -1,8 +1,12 @@
 using CUE4Parse.GameTypes.FN.Assets.Exports.DataAssets;
+using CUE4Parse.UE4.Assets.Exports.Actor;
 using CUE4Parse.UE4.Assets.Exports.Animation;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Objects.Core.Math;
 using FortnitePorting.Rendering.Animation.Montage;
+using RenderMaterial = FortnitePorting.Rendering.Materials.Material;
 using FortnitePorting.Rendering.Animation.Pose;
 using FortnitePorting.Rendering.Components.Animation;
 using FortnitePorting.Rendering.Components.Mesh;
@@ -17,9 +21,18 @@ public class MeshActor : Actor
 
     private readonly AnimationPropComponent? _animationPropComponent;
 
-    public MeshActor(UStaticMesh mesh, Transform? transform = null, List<KeyValuePair<UBuildingTextureData, int>>? textureData = null) : base(mesh.Name)
+    public MeshActor(
+        UStaticMesh mesh,
+        Transform? transform = null,
+        List<KeyValuePair<UBuildingTextureData, int>>? textureData = null,
+        Dictionary<int, UMaterialInterface>? overrideMaterials = null,
+        Dictionary<string, UMaterialInterface>? swapMaterials = null,
+        int lodLevel = 0,
+        bool skipMaterials = false,
+        Dictionary<int, string>? overrideMaterialPaths = null,
+        List<(string Path, int Index)>? deferredTextureDataPaths = null) : base(mesh.Name)
     {
-        MeshComponent = new StaticMeshComponent(mesh, textureData)
+        MeshComponent = new StaticMeshComponent(mesh, textureData, overrideMaterials, swapMaterials, lodLevel, skipMaterials, overrideMaterialPaths, deferredTextureDataPaths)
         {
             Transform = transform ?? Transform.Identity
         };
@@ -27,9 +40,43 @@ public class MeshActor : Actor
         Components.Add(MeshComponent);
     }
 
-    public MeshActor(USkeletalMesh mesh, Transform? transform = null, UAnimationAsset? animation = null) : base(mesh.Name)
+    public MeshActor(
+        ALandscapeProxy landscapeProxy,
+        Transform? transform = null,
+        int mipLevel = 3,
+        RenderMaterial? terrainMaterial = null,
+        Func<FVector, (float U, float V)>? terrainUvMapper = null) : base(landscapeProxy.Name)
     {
-        var skeletalMeshComponent = new SkeletalMeshComponent(mesh, animation)
+        MeshComponent = new StaticMeshComponent(landscapeProxy, mipLevel, terrainMaterial, terrainUvMapper)
+        {
+            Transform = transform ?? Transform.Identity
+        };
+
+        Components.Add(MeshComponent);
+    }
+
+    public MeshActor(
+        string name,
+        FortnitePorting.Rendering.Renderers.StaticMeshRenderer.PreparedLandscapeData preparedLandscape,
+        Transform? transform = null,
+        RenderMaterial? terrainMaterial = null) : base(name)
+    {
+        MeshComponent = new StaticMeshComponent(preparedLandscape, terrainMaterial)
+        {
+            Transform = transform ?? Transform.Identity
+        };
+
+        Components.Add(MeshComponent);
+    }
+
+    public MeshActor(
+        USkeletalMesh mesh,
+        Transform? transform = null,
+        UAnimationAsset? animation = null,
+        Dictionary<int, UMaterialInterface>? overrideMaterials = null,
+        Dictionary<string, UMaterialInterface>? swapMaterials = null) : base(mesh.Name)
+    {
+        var skeletalMeshComponent = new SkeletalMeshComponent(mesh, animation, overrideMaterials, swapMaterials)
         {
             Transform = transform ?? Transform.Identity
         };

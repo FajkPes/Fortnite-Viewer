@@ -17,6 +17,7 @@ using FortnitePorting.Exporting.Models;
 using FortnitePorting.Exporting.Models.Files.Meta;
 using FortnitePorting.Exporting.Styles;
 using FortnitePorting.Shared.Extensions;
+using Newtonsoft.Json;
 
 namespace FortnitePorting.Exporting.Types;
 
@@ -28,6 +29,7 @@ public class AnimExport : BaseExport
     public readonly List<ExportProp> Props = new();
     public List<ExportCurveMapping> LegacyToMetahumanMappings = [];
     public List<ExportCurveMapping> MetahumanToLegacyMappings = [];
+    [JsonIgnore] public UAnimationAsset? SourceAnimation;
     
     public AnimExport(string name, UObject asset, ExportStyleBase[] styles, EExportType exportType, ExportDataMeta metaData, IExportFileMeta? fileMeta) : base(name, exportType, metaData)
     {
@@ -39,11 +41,13 @@ public class AnimExport : BaseExport
                 {
                     case UAnimMontage animMontage:
                     {
+                        SourceAnimation = animMontage;
                         AnimMontage(animMontage);
                         break;
                     }
                     case UAnimSequenceBase animSequenceBase:
                     {
+                        SourceAnimation = animSequenceBase;
                         if (animSequenceBase.Skeleton.Load<USkeleton>() is { } skeleton)
                         {
                             Skeleton = Context.Skeleton(skeleton);
@@ -72,6 +76,7 @@ public class AnimExport : BaseExport
                     {
                         if (style.StyleData is not UAnimMontage styleMontage) continue;
                         
+                        SourceAnimation ??= styleMontage;
                         AnimMontage(styleMontage);
                     }
                     
@@ -83,6 +88,7 @@ public class AnimExport : BaseExport
                 montage ??= DataListMontage(asset);
                 if (montage is null) break;
                 
+                SourceAnimation = montage;
                 AnimMontage(montage);
                 break;
             }

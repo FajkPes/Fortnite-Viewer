@@ -33,11 +33,12 @@ internal static class Program
             e.SetObserved();
         };
         
+        var isNew = false;
         try
         {
-            _programMutex = new Mutex(true, "FortnitePortingMutex", out var isNew);
+            _programMutex = new Mutex(true, "FortnitePortingMutex", out isNew);
 
-            if (isNew)
+            if (isNew || SelfTestRunner.IsSelfTestRequested)
             {
                 StartApp(args);
             }
@@ -55,7 +56,8 @@ internal static class Program
         finally
         {
             Log.CloseAndFlush();
-            _programMutex.ReleaseMutex();
+            if (isNew)
+                _programMutex.ReleaseMutex();
         }
     }
 

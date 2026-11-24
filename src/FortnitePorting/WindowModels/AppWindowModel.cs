@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,9 +11,11 @@ using FluentAvalonia.UI.Controls;
 using FortnitePorting.Framework;
 using FortnitePorting.Models.API.Responses;
 using FortnitePorting.Models.Information;
+using FortnitePorting.Rendering.Cache;
 using FortnitePorting.Services;
 using FortnitePorting.Shared.Extensions;
 using FortnitePorting.Views;
+using FortnitePorting.Windows;
 using Serilog;
 
 namespace FortnitePorting.WindowModels;
@@ -56,83 +60,82 @@ public partial class AppWindowModel(
         }
 
         var broadcastResponse = await _api.FortnitePorting.Broadcasts();
-        foreach (var broadcast in broadcastResponse.Entries)
+        if (broadcastResponse?.Entries is { } entries)
         {
-            if (!broadcast.IsEnabled)
-                continue;
+            foreach (var broadcast in entries)
+            {
+                if (!broadcast.IsEnabled)
+                    continue;
 
-            var satisfiesMaxVersion = broadcast.MaxVersion is null || Globals.Version <= broadcast.MaxVersion;
-            var satisfiesMinVersion = broadcast.MinVersion is null || Globals.Version >= broadcast.MinVersion;
+                var satisfiesMaxVersion = broadcast.MaxVersion is null || Globals.Version <= broadcast.MaxVersion;
+                var satisfiesMinVersion = broadcast.MinVersion is null || Globals.Version >= broadcast.MinVersion;
 
-            if (satisfiesMaxVersion && satisfiesMinVersion)
-                _info.Broadcast(broadcast);
+                if (satisfiesMaxVersion && satisfiesMinVersion)
+                    _info.Broadcast(broadcast);
+            }
         }
 
         await CheckForUpdate();
     }
 
     [RelayCommand]
-    public async Task Update()
+    public async Task UnloadOtherTabs()
     {
-        var remoteHash = _api.GetHash(PORTLE_URL) ?? string.Empty;
+        var beforeMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
+        var unloaded = new List<string>();
 
-        if (!File.Exists(_settings.Developer.PortlePath) || (!_settings.Developer.UsePortlePath && !remoteHash.Equals(_settings.Developer.PortlePath.GetHash(), StringComparison.OrdinalIgnoreCase)))
+        if (!Navigation.App.IsTabOpen<FilesView>())
         {
-            Log.Information($"Updating portle executable from {PORTLE_URL} at {_settings.Developer.PortlePath}");
-            await _api.DownloadFileAsync(PORTLE_URL, _settings.Developer.PortlePath);
+            Files.CancelLoading();
+            FilesVM.Reset();
+            Files.Reset();
+            unloaded.Add("Files");
         }
 
-        var args = new[]
+        if (!Navigation.App.IsTabOpen<MapView>())
         {
-            "--skip-setup",
-            "--silent",
-            "--add-repository https://api.fortniteporting.app/v2/repository",
-            $"--register \"{Environment.ProcessPath}\" \"FortnitePorting\"",
-            "--update FortnitePorting",
-            "--launch FortnitePorting",
-        };
+            MapVM.Reset();
+            unloaded.Add("Maps");
+        }
 
-        _info.Message("Portle", $"Fortnite Porting {UpdateVersion!.Version} is currently being downloaded.");
-
-        await Task.Delay(2500);
-
-        Process.Start(new ProcessStartInfo
+        if (!Navigation.App.IsTabOpen<AssetsView>())
         {
-            FileName = _settings.Developer.PortlePath,
-            Arguments = string.Join(' ', args),
-            WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
-            UseShellExecute = true
-        });
+            AssetLoading.Reset();
+            unloaded.Add("Assets");
+        }
 
-        _app.Shutdown();
+        if (WindowManager.FindOpen<ModelPreviewWindow>() is { } openViewer)
+        {
+            openViewer.WindowModel.UnloadSceneAndFreeRam();
+            unloaded.Add("3D Viewer");
+        }
+        else
+        {
+            StaticMeshGeometryCache.Clear();
+            TextureCache.Clear();
+            MaterialCache.Clear();
+        }
+
+        await Task.Run(ModelPreviewWindowModel.TrimWorkingSet);
+
+        var afterMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
+        var freedMb = Math.Max(0, beforeMb - afterMb);
+        _info.Message("Memory Cleaned",
+            $"Unloaded: {(unloaded.Count > 0 ? string.Join(", ", unloaded) : "caches")} • Freed ~{freedMb} MB (Now {afterMb} MB)");
     }
 
-    public async Task CheckForUpdate()
+    [RelayCommand]
+    public Task Update()
     {
-        if (Globals.IsDevBuild) return;
+        // Auto-updater / Portle overwrite is permanently disabled in custom FortniteViewer builds.
+        _info.Message("Updates Disabled", "Automatic updates are disabled to protect custom FortniteViewer modifications.");
+        return Task.CompletedTask;
+    }
 
-        var repositoryInfo = await _api.FortnitePorting.Repository();
-        var newestVersion = repositoryInfo?.Versions.MaxBy(version => version.UploadTime);
-        if (newestVersion is null || newestVersion.Version <= Globals.Version) return;
-
-        UpdateVersion = newestVersion;
-
-        if (DateTime.Today > newestVersion.UploadTime.AddDays(6))
-        {
-            var outOfDateDays = DateTime.Today - newestVersion.UploadTime;
-            _info.Dialog($"Update {newestVersion.Version}", $"Your Fortnite Porting is {outOfDateDays.Days} days out of date, please consider updating.", buttons: [
-                new DialogButton
-                {
-                    Text = "Update",
-                    IsPrimary = true,
-                    Action = () => TaskService.Run(Update)
-                },
-                new DialogButton
-                {
-                    Text = "Cancel"
-                }
-            ]);
-        }
+    public Task CheckForUpdate()
+    {
+        // Permanently disabled so stock FortnitePorting can never overwrite this custom build.
+        return Task.CompletedTask;
     }
 
     [RelayCommand]

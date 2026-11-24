@@ -7,6 +7,10 @@ namespace FortnitePorting;
 
 public enum EExportLocation
 {
+    [Description("3D Viewer")]
+    [Icon(MaterialIconKind.CubeOutline)]
+    Viewer,
+
     [Description("Blender")]
     [Icon(MaterialIconKind.BlenderSoftware)]
     Blender,

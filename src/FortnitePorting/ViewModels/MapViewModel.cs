@@ -158,32 +158,54 @@ public partial class MapViewModel(
                 _info.Message("No Supported Maps", "Failed to find any supported maps for processing.");
             }
 
+            // Lazy on-demand map loading: only load the currently selected map instead of all maps at once
             TotalMaps = Maps.Count;
-            foreach (var map in Maps.ToArray())
-            {
-                LoadedMaps++;
-                
-                try
-                {
-                    CurrentlyLoadingMap = map.MapInfo.Name;
-                    await map.Load();
-                }
-                catch (Exception e)
-                {
-                    _info.Message(map.MapInfo.Name, $"Failed to load {map.MapInfo.Name} for export, skipping.");
-#if DEBUG
-                    Log.Error(e.ToString());
-#else
-                    Maps.Remove(map);
-#endif
-                }
-            }
+            LoadedMaps = Maps.Count;
+            IsLoading = false;
 
             SelectedMap = Maps.FirstOrDefault();
-            
-            IsLoading = false;
         });
+    }
 
+    partial void OnSelectedMapChanged(WorldPartitionMap? oldValue, WorldPartitionMap? newValue)
+    {
+        if (oldValue is not null && !ReferenceEquals(oldValue, newValue))
+        {
+            oldValue.Detach();
+            oldValue.Grids.Clear();
+            oldValue.DataLoaded = false;
+        }
+
+        if (newValue is null || newValue.DataLoaded) return;
+
+        TaskService.Run(async () =>
+        {
+            await TaskService.RunDispatcherAsync(() =>
+            {
+                IsLoading = true;
+                TotalMaps = 1;
+                LoadedMaps = 0;
+                CurrentlyLoadingMap = newValue.MapInfo.Name;
+            });
+
+            try
+            {
+                await newValue.Load();
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "Failed to load map {Name}", newValue.MapInfo.Name);
+                _info.Message(newValue.MapInfo.Name, $"Failed to load {newValue.MapInfo.Name} for export.");
+            }
+            finally
+            {
+                await TaskService.RunDispatcherAsync(() =>
+                {
+                    LoadedMaps = 1;
+                    IsLoading = false;
+                });
+            }
+        });
     }
 
     [RelayCommand]

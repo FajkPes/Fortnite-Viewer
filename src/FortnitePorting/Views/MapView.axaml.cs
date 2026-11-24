@@ -17,11 +17,36 @@ namespace FortnitePorting.Views;
 public partial class MapView : ViewBase<MapViewModel>
 {
     private Point _lastPointerPosition;
+    private bool? _dragSelectTargetState;
     
     public MapView()
     {
         InitializeComponent();
         ViewModel.GridsControl = GridsControl;
+    }
+
+    private void ApplyCellSelection(WorldPartitionGrid grid, bool select)
+    {
+        if (ViewModel.SelectedMap is null) return;
+        if (grid.IsSelected == select) return;
+
+        grid.IsSelected = select;
+
+        if (select)
+        {
+            foreach (var map in grid.Maps)
+            {
+                if (!ViewModel.SelectedMap.SelectedMaps.Contains(map))
+                    ViewModel.SelectedMap.SelectedMaps.Add(map);
+            }
+        }
+        else
+        {
+            foreach (var map in grid.Maps)
+            {
+                ViewModel.SelectedMap.SelectedMaps.Remove(map);
+            }
+        }
     }
 
     private void OnCellPressed(object? sender, PointerPressedEventArgs e)
@@ -31,19 +56,30 @@ public partial class MapView : ViewBase<MapViewModel>
         
         var currentPoint = e.GetCurrentPoint(this);
         if (!currentPoint.Properties.IsLeftButtonPressed) return;
-        
-        grid.IsSelected = !grid.IsSelected;
 
-        if (grid.IsSelected)
+        // Release implicit Avalonia pointer capture so dragging smoothly hits neighboring grid cells!
+        e.Pointer.Capture(null);
+
+        var targetState = !grid.IsSelected;
+        _dragSelectTargetState = targetState;
+        ApplyCellSelection(grid, targetState);
+    }
+
+    private void OnCellPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (sender is not Control control) return;
+        if (control.DataContext is not WorldPartitionGrid grid) return;
+
+        var currentPoint = e.GetCurrentPoint(this);
+        if (!currentPoint.Properties.IsLeftButtonPressed)
         {
-            ViewModel.SelectedMap.SelectedMaps.AddRange(grid.Maps);
+            _dragSelectTargetState = null;
+            return;
         }
-        else
+
+        if (_dragSelectTargetState is { } targetState)
         {
-            foreach (var map in grid.Maps)
-            {
-                ViewModel.SelectedMap.SelectedMaps.Remove(map);
-            }
+            ApplyCellSelection(grid, targetState);
         }
     }
 
@@ -78,6 +114,31 @@ public partial class MapView : ViewBase<MapViewModel>
         if (sender is not Control control) return;
 
         var currentPoint = e.GetCurrentPoint(this);
+
+        // Smooth drag-select across grid cells while holding Left Mouse Button
+        if (currentPoint.Properties.IsLeftButtonPressed && _dragSelectTargetState is { } targetState)
+        {
+            if (GridsControl.InputHitTest(e.GetPosition(GridsControl)) is Visual hitVisual)
+            {
+                var cur = hitVisual;
+                while (cur is not null)
+                {
+                    if (cur is Control { DataContext: WorldPartitionGrid hitGrid })
+                    {
+                        ApplyCellSelection(hitGrid, targetState);
+                        break;
+                    }
+                    cur = cur.Parent as Visual;
+                }
+            }
+            _lastPointerPosition = currentPoint.Position;
+            return;
+        }
+        else if (!currentPoint.Properties.IsLeftButtonPressed)
+        {
+            _dragSelectTargetState = null;
+        }
+
         if (!currentPoint.Properties.IsRightButtonPressed)
         {
             _lastPointerPosition = currentPoint.Position;

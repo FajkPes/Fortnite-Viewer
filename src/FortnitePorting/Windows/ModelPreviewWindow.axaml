@@ -8,193 +8,793 @@
         xmlns:loading="clr-namespace:FortnitePorting.Controls.Loading"
         x:Class="FortnitePorting.Windows.ModelPreviewWindow"
         x:DataType="windowModels:ModelPreviewWindowModel"
-        Width="1280" Height="720" RequestedThemeVariant="Dark" Background="{DynamicResource WindowBackgroundBrush}"
+        Width="1400" Height="820" MinWidth="900" MinHeight="560"
+        RequestedThemeVariant="Dark" Background="{DynamicResource WindowBackgroundBrush}"
         TransparencyLevelHint="{Binding Settings.Application.TransparencyHints}"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="NoChrome"
         FontFamily="{StaticResource SFTextRegular}"
         WindowStartupLocation="CenterScreen" ClosingBehavior="OwnerAndChildWindows"
         ExtendClientAreaTitleBarHeightHint="35"
         Icon="/Assets/LogoRebrand.ico"
-        Title="Model Viewer">
+        Title="Fajkpes 3D Viewer">
     <Window.KeyBindings>
         <KeyBinding Gesture="Space" Command="{Binding TogglePlayPauseCommand}"/>
+        <KeyBinding Gesture="F" Command="{Binding ResetCameraCommand}"/>
+        <KeyBinding Gesture="T" Command="{Binding ToggleTexturesCommand}"/>
+        <KeyBinding Gesture="G" Command="{Binding ToggleGridCommand}"/>
+        <KeyBinding Gesture="Z" Command="{Binding ToggleWireframeCommand}"/>
     </Window.KeyBindings>
+
     <Grid Margin="{Binding $parent[Window].OffScreenMargin}">
         <Grid.RowDefinitions>
             <RowDefinition Height="35" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <controls:WindowTitleBar Grid.Row="0" Title="Model Viewer"/>
+        <controls:WindowTitleBar Grid.Row="0" Title="Fajkpes 3D Viewer"/>
 
         <Border Grid.Row="1" Background="{DynamicResource ContentBorderBackgroundBrush}" CornerRadius="0"
                 BorderThickness="0 2 0 0" BorderBrush="{DynamicResource ContentBorderBorderBrush}">
-            <Grid Margin="{ext:Space 1}" ClipToBounds="True">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="3*"/>
-                    <ColumnDefinition Width="{ext:Space 1}"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
+            <Grid Margin="{ext:Space 1}" RowDefinitions="Auto,*" ClipToBounds="True">
 
-                <ContentControl Grid.Column="0" Content="{Binding Control}" IsVisible="{Binding !IsLoading}" />
+                <!-- Modern Top Viewport Toolbar -->
+                <controls:ContentCard Grid.Row="0" Padding="{ext:Space 1, 0.6}" Margin="{ext:Space 0, 0, 0, 1}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="{ext:Space 0.75}" VerticalAlignment="Center">
+                            <ComboBox Width="175"
+                                      ItemsSource="{Binding ViewModes}"
+                                      SelectedItem="{Binding SelectedViewMode}"
+                                      ToolTip.Tip="Shading / View Mode">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="windowModels:ViewModeOption">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <avalonia:MaterialIcon Kind="{Binding Icon}" Width="16" Height="16"/>
+                                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
 
-                <GridSplitter Grid.Column="1" Background="Transparent"
-                              IsVisible="{Binding HasPreviewContent}"/>
+                            <Border Width="1" Height="22" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="2,0"/>
 
-                <Grid Grid.Column="2"
-                      IsVisible="{Binding HasPreviewContent}"
-                      RowDefinitions="*,Auto">
-
-                    <controls:DynamicFadeScrollViewer Grid.Row="0"
-                                                      Classes="FixedScrollbar"
-                                                      VerticalScrollBarVisibility="Hidden">
-                        <StackPanel Spacing="{ext:Space 1.5}">
-                            <controls:ContentCard Padding="{ext:Space 1.5}">
-                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="*,*">
-                                    <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0"
-                                            Width="48" Height="48"
-                                            CornerRadius="8" ClipToBounds="True"
-                                            VerticalAlignment="Center">
-                                        <Image Source="{Binding ObjectIcon}" Stretch="Uniform"/>
-                                    </Border>
-
-                                    <TextBlock Grid.Row="0" Grid.Column="1"
-                                               Margin="{ext:Space 1.5, 0, 0, 0}"
-                                               Classes="BodyStrongTextBlockStyle"
-                                               VerticalAlignment="Bottom"
-                                               TextTrimming="CharacterEllipsis"
-                                               Text="{Binding ObjectDisplayName}"/>
-
-                                    <TextBlock Grid.Row="1" Grid.Column="1"
-                                               Margin="{ext:Space 1.5, 0, 0, 0}"
-                                               Classes="BodyTextBlockStyle TextFillColorSecondaryBrush"
-                                               VerticalAlignment="Top"
-                                               TextTrimming="CharacterEllipsis"
-                                               Text="{Binding ObjectTypeName}"/>
-                                </Grid>
-                            </controls:ContentCard>
-
-                            <controls:ContentCard Padding="{ext:Space 1.5}"
-                                                  IsVisible="{Binding HasAnimation}">
-                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="*,*">
-                                    <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0"
-                                            Width="48" Height="48"
-                                            CornerRadius="8" ClipToBounds="True"
-                                            VerticalAlignment="Center">
-                                        <Image Source="{Binding AnimationIcon}" Stretch="Uniform"/>
-                                    </Border>
-
-                                    <TextBlock Grid.Row="0" Grid.Column="1"
-                                               Margin="{ext:Space 1.5, 0, 0, 0}"
-                                               Classes="BodyStrongTextBlockStyle"
-                                               VerticalAlignment="Bottom"
-                                               TextTrimming="CharacterEllipsis"
-                                               Text="{Binding AnimationDisplayName}"/>
-
-                                    <TextBlock Grid.Row="1" Grid.Column="1"
-                                               Margin="{ext:Space 1.5, 0, 0, 0}"
-                                               Classes="BodyTextBlockStyle TextFillColorSecondaryBrush"
-                                               VerticalAlignment="Top"
-                                               TextTrimming="CharacterEllipsis"
-                                               Text="{Binding AnimationTypeName}"/>
-                                </Grid>
-                            </controls:ContentCard>
-
-                            <controls:ContentCard Padding="{ext:Space 1.5}"
-                                                  IsVisible="{Binding HasAnimation}">
-                                <StackPanel Spacing="{ext:Space 1}">
-                                    <TextBlock Text="Controls"
-                                               Classes="BodyStrongTextBlockStyle"
-                                               HorizontalAlignment="Center"/>
-
-                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-                                        <Button Grid.Column="0"
-                                                ToolTip.Tip="Play / Pause"
-                                                Command="{Binding TogglePlayPauseCommand}"
-                                                VerticalAlignment="Center"
-                                                Margin="{ext:Space 0, 0, 1, 0}">
-                                            <avalonia:MaterialIcon Kind="{Binding PlayIconKind}"/>
-                                        </Button>
-
-                                        <TextBlock Grid.Column="1"
-                                                   VerticalAlignment="Center"
-                                                   Classes="CaptionTextBlockStyle"
-                                                   Text="{Binding Time, StringFormat={}{0:0.00}s}"/>
-
-                                        <Slider x:Name="ScrubSlider"
-                                                Grid.Column="2"
-                                                Margin="{ext:Space 1, 0}"
-                                                VerticalAlignment="Center"
-                                                Minimum="0"
-                                                Maximum="{Binding Duration}"
-                                                Value="{Binding Time, Mode=OneWay}"
-                                                ValueChanged="OnScrubValueChanged"/>
-
-                                        <TextBlock Grid.Column="3"
-                                                   VerticalAlignment="Center"
-                                                   Classes="CaptionTextBlockStyle"
-                                                   Text="{Binding Duration, StringFormat={}{0:0.00}s}"/>
-                                    </Grid>
+                            <ToggleButton IsChecked="{Binding UseTextures, Mode=TwoWay}"
+                                          ToolTip.Tip="Toggle Textures (T)"
+                                          Padding="10,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <avalonia:MaterialIcon Kind="ImageOutline" Width="16" Height="16"/>
+                                    <TextBlock Text="Textures" VerticalAlignment="Center"/>
                                 </StackPanel>
-                            </controls:ContentCard>
+                            </ToggleButton>
 
-                            <controls:ContentCard Padding="{ext:Space 1.5}"
-                                                  IsVisible="{Binding !!Sections.Count}">
-                                <StackPanel Spacing="{ext:Space 1}">
-                                    <TextBlock Text="Sections"
-                                               Classes="BodyStrongTextBlockStyle"
-                                               HorizontalAlignment="Center"/>
-
-                                    <ListBox ItemsSource="{Binding Sections}"
-                                             SelectedItem="{Binding SelectedSection, Mode=OneWay}"
-                                             SelectionChanged="OnSectionSelectionChanged">
-                                        <ListBox.ItemTemplate>
-                                            <DataTemplate x:DataType="viewers:AnimSectionItem">
-                                                <StackPanel Margin="{ext:Space 0, 0.5}">
-                                                    <TextBlock Text="{Binding Name}" Classes="BodyTextBlockStyle"/>
-                                                    <TextBlock Text="{Binding Subtitle}"
-                                                               Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
+                            <ToggleButton IsChecked="{Binding IsWireframeActive, Mode=OneWay}"
+                                          Command="{Binding ToggleWireframeCommand}"
+                                          ToolTip.Tip="Toggle Wireframe (Z)"
+                                          Padding="10,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <avalonia:MaterialIcon Kind="VectorTriangle" Width="16" Height="16"/>
+                                    <TextBlock Text="Wireframe" VerticalAlignment="Center"/>
                                 </StackPanel>
-                            </controls:ContentCard>
+                            </ToggleButton>
+
+                            <ToggleButton IsChecked="{Binding WireframeUseCulling, Mode=TwoWay}"
+                                          ToolTip.Tip="Wireframe / Overdraw Culling &amp; Z-Prepass (ON = show only visible camera geometry with Z-prepass; OFF = draw all unculled geometry)"
+                                          Padding="8,6">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <avalonia:MaterialIcon Kind="EyeCheckOutline" Width="15" Height="15"/>
+                                    <TextBlock Text="Culled" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton IsChecked="{Binding ShowGrid, Mode=TwoWay}"
+                                          ToolTip.Tip="Toggle Floor Grid (G)"
+                                          Padding="10,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <avalonia:MaterialIcon Kind="Grid" Width="16" Height="16"/>
+                                    <TextBlock Text="Grid" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <ToggleButton IsVisible="{Binding HasMapTerrainSource}"
+                                          IsEnabled="{Binding !IsLoadingTerrain}"
+                                          IsChecked="{Binding ShowTerrain, Mode=TwoWay}"
+                                          ToolTip.Tip="Load / Hide Map Terrain"
+                                          Padding="10,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <avalonia:MaterialIcon Kind="Terrain" Width="16" Height="16"/>
+                                    <TextBlock Text="Terrain" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <Button Command="{Binding ResetCameraCommand}"
+                                    ToolTip.Tip="Frame Model / Reset Camera (F)"
+                                    Padding="10,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <avalonia:MaterialIcon Kind="CrosshairsGps" Width="16" Height="16"/>
+                                    <TextBlock Text="Frame" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Command="{Binding UnloadSceneAndFreeRamCommand}"
+                                    ToolTip.Tip="Unload current 3D scene &amp; free GPU/RAM caches"
+                                    Padding="10,6">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <avalonia:MaterialIcon Kind="Broom" Width="16" Height="16"/>
+                                    <TextBlock Text="Clear RAM" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
-                    </controls:DynamicFadeScrollViewer>
 
-                    <StackPanel Grid.Row="1"
-                                Spacing="{ext:Space 1}"
-                                Margin="{ext:Space 0, 1.5, 0, 0}">
-                        <Button HorizontalAlignment="Stretch"
-                                Command="{Binding SelectAnimationCommand}"
-                                IsEnabled="{Binding HasSkeletalMesh}">
-                            <controls:IconText Text="Select Animation" Icon="FolderOpen"/>
-                        </Button>
-                        <Button HorizontalAlignment="Stretch"
-                                Command="{Binding ClearAnimationCommand}"
-                                IsVisible="{Binding HasAnimation}">
-                            <controls:IconText Text="Clear Animation" Icon="Close"/>
-                        </Button>
-                    </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="{ext:Space 1}" VerticalAlignment="Center">
+                            <Border IsVisible="{Binding !!SceneStatsText.Length}"
+                                    MinWidth="265"
+                                    Background="#22FFFFFF"
+                                    CornerRadius="6"
+                                    Padding="10,4"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SceneStatsText}"
+                                           HorizontalAlignment="Right"
+                                           Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"
+                                           VerticalAlignment="Center"/>
+                            </Border>
+
+                            <ToggleButton IsChecked="{Binding IsInspectorOpen, Mode=TwoWay}"
+                                          ToolTip.Tip="Toggle Inspector Panel"
+                                          Padding="8,6">
+                                <avalonia:MaterialIcon Kind="DockRight" Width="18" Height="18"/>
+                            </ToggleButton>
+                        </StackPanel>
+                    </Grid>
+                </controls:ContentCard>
+
+                <!-- Viewport + Collapsible Inspector -->
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+
+                    <!-- 3D Viewport Area -->
+                    <Grid Grid.Column="0" RowDefinitions="*,Auto">
+                        <Border Grid.Row="0" CornerRadius="8" ClipToBounds="True"
+                                BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                            <Panel>
+                                <ContentControl Content="{Binding Control}" IsVisible="{Binding !IsLoading}" />
+
+                                <Panel IsVisible="{Binding IsLoading}" Background="#CC121216">
+                                    <loading:LoadingIndicator IsVisible="{Binding !IsLoadingWorld}"
+                                                              Status="Loading 3D Model"
+                                                              IsIndeterminate="True" />
+                                    <loading:LoadingIndicator IsVisible="{Binding IsLoadingWorld}"
+                                                              Status="{Binding LoadName}"
+                                                              Subtitle="{Binding LoadProgressDetail}"
+                                                              Value="{Binding LoadCount}"
+                                                              Maximum="{Binding TotalCount}"/>
+                                </Panel>
+                            </Panel>
+                        </Border>
+
+                        <!-- Subtle Controls Hint Bar + Live Camera Coordinates & Rotation HUD -->
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="4,6,4,0">
+                            <TextBlock Grid.Column="0"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"
+                                       Text="WASD / Q E: Move  •  Left/Right Drag: Look  •  Scroll: Speed  •  F: Frame  •  T: Textures  •  Z: Wireframe  •  G: Grid"/>
+                            <Border Grid.Column="1"
+                                    Width="350"
+                                    Background="#22FFFFFF"
+                                    CornerRadius="5"
+                                    Padding="8,2"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                                <SelectableTextBlock Text="{Binding CameraCoordsText}"
+                                                     HorizontalAlignment="Right"
+                                                     FontFamily="Consolas, Cascadia Mono, monospace"
+                                                     FontSize="11"
+                                                     Foreground="#E8F0FF"
+                                                     VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                    </Grid>
+
+                    <!-- Collapsible Modern Inspector Sidebar -->
+                    <Grid Grid.Column="1"
+                          Width="320"
+                          Margin="{ext:Space 1, 0, 0, 0}"
+                          IsVisible="{Binding IsInspectorOpen}"
+                          RowDefinitions="*,Auto">
+
+                        <controls:DynamicFadeScrollViewer Grid.Row="0"
+                                                          Classes="FixedScrollbar"
+                                                          VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="{ext:Space 1.25}">
+
+                                <!-- Asset Info Card -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}" IsVisible="{Binding HasPreviewContent}">
+                                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                                        <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0"
+                                                Width="48" Height="48"
+                                                CornerRadius="8" ClipToBounds="True"
+                                                Background="#18FFFFFF"
+                                                VerticalAlignment="Center">
+                                            <Image Source="{Binding ObjectIcon}" Stretch="Uniform"/>
+                                        </Border>
+
+                                        <TextBlock Grid.Row="0" Grid.Column="1"
+                                                   Margin="{ext:Space 1.5, 0, 0, 0}"
+                                                   Classes="BodyStrongTextBlockStyle"
+                                                   VerticalAlignment="Bottom"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Text="{Binding ObjectDisplayName}"/>
+
+                                        <TextBlock Grid.Row="1" Grid.Column="1"
+                                                   Margin="{ext:Space 1.5, 0, 0, 0}"
+                                                   Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"
+                                                   VerticalAlignment="Top"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Text="{Binding ObjectTypeName}"/>
+                                    </Grid>
+                                </controls:ContentCard>
+
+                                <!-- Shading & Viewport Settings Card -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}">
+                                    <StackPanel Spacing="{ext:Space 1.25}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <avalonia:MaterialIcon Kind="TuneVariant" Width="18" Height="18"/>
+                                            <TextBlock Text="Viewport &amp; Shading" Classes="BodyStrongTextBlockStyle"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="View Mode" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding ViewModes}"
+                                                      SelectedItem="{Binding SelectedViewMode}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:ViewModeOption">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                            <avalonia:MaterialIcon Kind="{Binding Icon}" Width="16" Height="16"/>
+                                                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Background" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding BackgroundPresets}"
+                                                      SelectedItem="{Binding SelectedBackground}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:BackgroundPresetOption">
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Show Textures" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding UseTextures, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Normal Maps" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding UseNormalMaps, Mode=TwoWay}" IsEnabled="{Binding UseTextures}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Subsurface Scattering" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableSubsurface, Mode=TwoWay}" IsEnabled="{Binding UseTextures}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Studio Rim Light" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableRimLight, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <StackPanel Spacing="2" IsVisible="{Binding EnableRimLight}">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Rim Light Strength" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding RimLightStrength, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding RimLightStrength, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Cel Shading (Toon Style)" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Optional stylized cel-shaded look across ALL objects and terrain: quantizes textures to flat color-constant bands while preserving main hues, crisp 3-band toon lighting &amp; subtle silhouette outlines"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableCelShading, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Atmospheric Sky &amp; Clouds" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Ultra-light procedural daytime sky, sun disc, drifting cumulus clouds &amp; water sky reflections"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableSkyClouds, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <StackPanel Spacing="2" IsVisible="{Binding EnableSkyClouds}">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Cloud Density / Coverage" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding CloudDensity, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.0" Maximum="3.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding CloudDensity, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Alpha Cutout (Leaves)" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Alpha-test masked leaves, grass, fences &amp; translucent materials"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableAlphaMask, Mode=TwoWay}" IsEnabled="{Binding UseTextures}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Sun Shadows" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Real-time directional sun shadow mapping (PCF)"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableShadows, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Ground Grass / Foliage" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Show or hide 3D grass, flowers &amp; small ground foliage (keeps trees)"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowGroundFoliage, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <StackPanel Spacing="2" IsVisible="{Binding ShowGroundFoliage}">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Grass Render Distance" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding GroundFoliageDistance, StringFormat={}{0:0} m}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="15" Maximum="500" Value="{Binding GroundFoliageDistance, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Distance Fog" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableFog, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <StackPanel Spacing="2" IsVisible="{Binding EnableFog}">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Fog Density / Opacity" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding FogStrength, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.0" Maximum="3.5" SmallChange="0.05" LargeChange="0.1" Value="{Binding FogStrength, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Floor Grid" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowGrid, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Backface Culling" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding BackfaceCulling, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Object Frustum Culling" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Skip drawing objects outside the camera view frustum (turn OFF to force-draw 100% of objects)"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableFrustumCulling, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Smart Small-Prop Culling" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Culls only tiny distant clutter (&lt; 1.5m props beyond 65-135m); NEVER hides walls, roofs, trees, or buildings!"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableSmallObjectCulling, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Target Frame Rate (FPS)" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding CurrentFpsText}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding TargetFpsOptions}"
+                                                      SelectedItem="{Binding SelectedTargetFps}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:TargetFpsOption">
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Object LOD Mode (80M+ Tris)" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding ObjectLodModeOptions}"
+                                                      SelectedItem="{Binding SelectedObjectLodMode}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:ObjectLodModeOption">
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="LOD Switch Distance" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding LodDistance, StringFormat={}{0:0} m}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="60" Maximum="1200" Value="{Binding LodDistance, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Texture Mipmaps (Test / Speed)" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding TextureMipModeOptions}"
+                                                      SelectedItem="{Binding SelectedTextureMipMode}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:TextureMipModeOption">
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Light Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding LightIntensity, StringFormat={}{0:0.0}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.2" Maximum="2.5" Value="{Binding LightIntensity, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Mesh / Rock Saturation" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding SceneSaturation, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.0" Maximum="1.8" SmallChange="0.05" LargeChange="0.1" Value="{Binding SceneSaturation, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Camera Speed" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding CameraSpeed, StringFormat={}{0:0}}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="1" Maximum="2000" Value="{Binding CameraSpeed, Mode=TwoWay}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </controls:ContentCard>
+
+                                <!-- Map Terrain Settings Card -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}"
+                                                      IsVisible="{Binding HasMapTerrainSource}">
+                                    <StackPanel Spacing="{ext:Space 1}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <avalonia:MaterialIcon Kind="Terrain" Width="18" Height="18"/>
+                                            <TextBlock Text="Map Terrain" Classes="BodyStrongTextBlockStyle"/>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Show 3D Terrain" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowTerrain, Mode=TwoWay}" IsEnabled="{Binding !IsLoadingTerrain}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Ocean Water Plane" VerticalAlignment="Center"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding ShowWater, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center" IsVisible="{Binding ShowWater}">
+                                            <TextBlock Grid.Column="0" Text="Water Reflections (SSR)" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Real-time Screen-Space Reflections of islands, buildings, trees &amp; shoreline depth foam"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableWaterSsr, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <StackPanel Spacing="4" IsVisible="{Binding ShowWater}">
+                                            <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                                                <TextBlock Grid.Column="0" Text="Water Level" VerticalAlignment="Center" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <Button Grid.Column="1" Content="-0.1" Padding="6,2" FontSize="11" Margin="4,0,2,0" Command="{Binding NudgeWaterDownCommand}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding WaterLevel, StringFormat={}{0:0.00} m}" VerticalAlignment="Center" Margin="4,0" Classes="CaptionTextBlockStyle"/>
+                                                <Button Grid.Column="3" Content="+0.1" Padding="6,2" FontSize="11" Margin="2,0,0,0" Command="{Binding NudgeWaterUpCommand}"/>
+                                            </Grid>
+                                            <Slider Minimum="-45" Maximum="20" SmallChange="0.1" LargeChange="0.5" Value="{Binding WaterLevel, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Terrain Quality (Heightmap Mip)" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      IsEnabled="{Binding !IsLoadingTerrain}"
+                                                      ItemsSource="{Binding TerrainQualityOptions}"
+                                                      SelectedItem="{Binding SelectedTerrainQuality}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:TerrainQualityOption">
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Terrain Shader" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding TerrainShadingOptions}"
+                                                      SelectedItem="{Binding SelectedTerrainShading}">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:TerrainShadingOption">
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Blend Sharpness (Cel Contrast)" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainBlendSharpness, StringFormat={}{0:P0}}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainBlendSharpness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Terrain Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainBrightness, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.4" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainBrightness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Terrain Saturation" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainSaturation, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.0" Maximum="1.8" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainSaturation, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Grass / Biome Weight" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainGrassWeight, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainGrassWeight, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Gravel / Roads Weight" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainGravelWeight, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainGravelWeight, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Sand / Beach Weight" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainSandWeight, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainSandWeight, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Mud / Dark Earth Weight" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainMudWeight, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainMudWeight, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Grass Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainGrassBrightness, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.3" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainGrassBrightness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Gravel / Roads Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainGravelBrightness, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.3" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainGravelBrightness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Sand Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainSandBrightness, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.3" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainSandBrightness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Sand / Desert Saturation" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainSandSaturation, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.2" Maximum="2.2" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainSandSaturation, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Mud / Rock Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainMudBrightness, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.3" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainMudBrightness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Cliff Slope Strength" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainCliffStrength, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainCliffStrength, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Purple / Cherry Biome Weight" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainCherryWeight, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainCherryWeight, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Purple / Cherry Brightness" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainCherryBrightness, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0.2" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainCherryBrightness, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="2">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Teal / Coastal Biome Weight" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding TerrainTealWeight, StringFormat={}{0:0.00}x}" Classes="CaptionTextBlockStyle"/>
+                                            </Grid>
+                                            <Slider Minimum="0" Maximum="2.0" SmallChange="0.05" LargeChange="0.1" Value="{Binding TerrainTealWeight, Mode=TwoWay}"/>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" ToolTip.Tip="Experimental GPU RVT blend: rocks &amp; cliffs inherit local terrain color on upward faces">
+                                            <TextBlock Grid.Column="0" Text="RVT Terrain Blend (Exp.)" VerticalAlignment="Center" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding EnableRvtTerrainBlend, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+
+                                        <Button HorizontalAlignment="Stretch"
+                                                Command="{Binding ResetTerrainSlidersCommand}"
+                                                Content="Reset Terrain Sliders"/>
+                                    </StackPanel>
+                                </controls:ContentCard>
+
+                                <!-- Lobby Pose Picker Card -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}"
+                                                      IsVisible="{Binding HasSkeletalMesh}">
+                                    <StackPanel Spacing="{ext:Space 1}">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <avalonia:MaterialIcon Kind="HumanHandsup" Width="18" Height="18"/>
+                                            <TextBlock Text="Pose &amp; Animation" Classes="BodyStrongTextBlockStyle"/>
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="Lobby Pose" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                            <ComboBox HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding LobbyPoses}"
+                                                      SelectedItem="{Binding SelectedLobbyPose}"
+                                                      PlaceholderText="Select Lobby Pose...">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="windowModels:LobbyPoseOption">
+                                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" Text="Facial Animations" VerticalAlignment="Center"
+                                                       ToolTip.Tip="Enable blinking, smiling and facial bone tracks from animations"/>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding FacialAnimations, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </controls:ContentCard>
+
+                                <!-- Animation Info Card -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}"
+                                                      IsVisible="{Binding HasAnimation}">
+                                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="*,*">
+                                        <Border Grid.Row="0" Grid.RowSpan="2" Grid.Column="0"
+                                                Width="44" Height="44"
+                                                CornerRadius="8" ClipToBounds="True"
+                                                VerticalAlignment="Center">
+                                            <Image Source="{Binding AnimationIcon}" Stretch="Uniform"/>
+                                        </Border>
+
+                                        <TextBlock Grid.Row="0" Grid.Column="1"
+                                                   Margin="{ext:Space 1.5, 0, 0, 0}"
+                                                   Classes="BodyStrongTextBlockStyle"
+                                                   VerticalAlignment="Bottom"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Text="{Binding AnimationDisplayName}"/>
+
+                                        <TextBlock Grid.Row="1" Grid.Column="1"
+                                                   Margin="{ext:Space 1.5, 0, 0, 0}"
+                                                   Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"
+                                                   VerticalAlignment="Top"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Text="{Binding AnimationTypeName}"/>
+                                    </Grid>
+                                </controls:ContentCard>
+
+                                <!-- Animation Playback Controls -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}"
+                                                      IsVisible="{Binding HasAnimation}">
+                                    <StackPanel Spacing="{ext:Space 1}">
+                                        <TextBlock Text="Animation Playback"
+                                                   Classes="BodyStrongTextBlockStyle"
+                                                   HorizontalAlignment="Center"/>
+
+                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                                            <Button Grid.Column="0"
+                                                    ToolTip.Tip="Play / Pause (Space)"
+                                                    Command="{Binding TogglePlayPauseCommand}"
+                                                    VerticalAlignment="Center"
+                                                    Margin="{ext:Space 0, 0, 1, 0}">
+                                                <avalonia:MaterialIcon Kind="{Binding PlayIconKind}"/>
+                                            </Button>
+
+                                            <TextBlock Grid.Column="1"
+                                                       VerticalAlignment="Center"
+                                                       Classes="CaptionTextBlockStyle"
+                                                       Text="{Binding Time, StringFormat={}{0:0.00}s}"/>
+
+                                            <Slider x:Name="ScrubSlider"
+                                                    Grid.Column="2"
+                                                    Margin="{ext:Space 1, 0}"
+                                                    VerticalAlignment="Center"
+                                                    Minimum="0"
+                                                    Maximum="{Binding Duration}"
+                                                    Value="{Binding Time, Mode=OneWay}"
+                                                    ValueChanged="OnScrubValueChanged"/>
+
+                                            <TextBlock Grid.Column="3"
+                                                       VerticalAlignment="Center"
+                                                       Classes="CaptionTextBlockStyle"
+                                                       Text="{Binding Duration, StringFormat={}{0:0.00}s}"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </controls:ContentCard>
+
+                                <!-- Animation Sections -->
+                                <controls:ContentCard Padding="{ext:Space 1.5}"
+                                                      IsVisible="{Binding !!Sections.Count}">
+                                    <StackPanel Spacing="{ext:Space 1}">
+                                        <TextBlock Text="Sections"
+                                                   Classes="BodyStrongTextBlockStyle"
+                                                   HorizontalAlignment="Center"/>
+
+                                        <ListBox ItemsSource="{Binding Sections}"
+                                                 SelectedItem="{Binding SelectedSection, Mode=OneWay}"
+                                                 SelectionChanged="OnSectionSelectionChanged">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate x:DataType="viewers:AnimSectionItem">
+                                                    <StackPanel Margin="{ext:Space 0, 0.5}">
+                                                        <TextBlock Text="{Binding Name}" Classes="BodyTextBlockStyle"/>
+                                                        <TextBlock Text="{Binding Subtitle}"
+                                                                   Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </StackPanel>
+                                </controls:ContentCard>
+                            </StackPanel>
+                        </controls:DynamicFadeScrollViewer>
+
+                        <!-- Bottom Action Buttons -->
+                        <StackPanel Grid.Row="1"
+                                    Spacing="{ext:Space 0.75}"
+                                    Margin="{ext:Space 0, 1, 0, 0}"
+                                    IsVisible="{Binding HasSkeletalMesh}">
+                            <Button HorizontalAlignment="Stretch"
+                                    Command="{Binding SelectAnimationCommand}">
+                                <controls:IconText Text="Select Animation" Icon="FolderOpen"/>
+                            </Button>
+                            <Button HorizontalAlignment="Stretch"
+                                    Command="{Binding ClearAnimationCommand}"
+                                    IsVisible="{Binding HasAnimation}">
+                                <controls:IconText Text="Clear Animation" Icon="Close"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </Grid>
-
-                <Panel Grid.Column="0" Grid.ColumnSpan="3" IsVisible="{Binding IsLoading}">
-                    <loading:LoadingIndicator IsVisible="{Binding !IsLoadingWorld}"
-                                              Status="Loading Assets"
-                                              IsIndeterminate="True" />
-                    <loading:LoadingIndicator IsVisible="{Binding IsLoadingWorld}"
-                                              Status="{Binding LoadName, StringFormat='Loading {0}'}"
-                                              Value="{Binding LoadCount}"
-                                              Maximum="{Binding TotalCount}">
-                        <loading:LoadingIndicator.Subtitle>
-                            <MultiBinding StringFormat="{}{0} / {1}">
-                                <Binding Path="LoadCount" />
-                                <Binding Path="TotalCount" />
-                            </MultiBinding>
-                        </loading:LoadingIndicator.Subtitle>
-                    </loading:LoadingIndicator>
-                </Panel>
             </Grid>
         </Border>
     </Grid>

@@ -8,6 +8,10 @@
 
     <ItemGroup>
         <EmbeddedResource Include="Shaders\**"/>
+        <None Include="..\FortnitePorting.NativeRust\target\release\fortnite_viewer_native.dll"
+              Condition="Exists('..\FortnitePorting.NativeRust\target\release\fortnite_viewer_native.dll')"
+              Link="fortnite_viewer_native.dll"
+              CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>

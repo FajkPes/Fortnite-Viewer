@@ -183,8 +183,6 @@
                                                   IsChecked="{Binding SelectedMap.WorldFlagsInstancedFoliage, Mode=TwoWay}" />
                                         <MenuItem Header="Landscape" Classes="Checked"
                                                   IsChecked="{Binding SelectedMap.WorldFlagsLandscape, Mode=TwoWay}"/>
-                                        <MenuItem Header="HLODs" Classes="Checked"
-                                                  IsChecked="{Binding SelectedMap.WorldFlagsHLODs, Mode=TwoWay}" />
 
                                     </MenuFlyout>
                                 </DropDownButton.Flyout>
@@ -381,6 +379,7 @@
                                             <Border ToolTip.Tip="{Binding ToolTipNames}" Opacity="0.35"
                                                     Background="{Binding GridBrush}" BorderBrush="White"
                                                     BorderThickness="2" PointerPressed="OnCellPressed"
+                                                    PointerEntered="OnCellPointerEntered"
                                                     CornerRadius="0" Padding="0" IsHitTestVisible="True"
                                                     Width="{Binding CellSize}" Height="{Binding CellSize}"
                                                     Margin="{Binding OffsetMargin}" />

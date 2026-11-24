@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using CUE4Parse.GameTypes.FN.Assets.Exports.DataAssets;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Core.Math;
@@ -30,6 +31,7 @@ public record ExportMaterial : ParameterCollection
     public EMaterialShadingModel ShadingModel => BaseMaterial?.ShadingModel ?? EMaterialShadingModel.MSM_DefaultLit;
 
     [JsonIgnore] public UMaterial? BaseMaterial;
+    [JsonIgnore] public UMaterialInterface? SourceMaterial;
 }
 
 public record ExportOverrideMaterial
@@ -65,5 +67,6 @@ public record ExportTextureData
     public ExportTexture? Normal;
     public ExportTexture? Specular;
     public ExportMaterial? OverrideMaterial;
+    [JsonIgnore] public UBuildingTextureData? SourceTextureData;
 }
 

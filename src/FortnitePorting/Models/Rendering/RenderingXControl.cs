@@ -12,9 +12,11 @@ public class RenderingXControl(RenderingXContext context) : NativeControlHost
 {
     private readonly RenderingXContext Context = context;
     private PlatformHandle? Handle;
-    private readonly DispatcherTimer _eventTimer = new()
+    // 4ms (~250 Hz) at Render priority: silky-smooth 120/240 FPS mouse-look without starving Avalonia's UI/Input dispatcher
+    // when Win32 timeBeginPeriod(1) is active!
+    private readonly DispatcherTimer _eventTimer = new(DispatcherPriority.Render)
     {
-        Interval = TimeSpan.FromMilliseconds(16)
+        Interval = TimeSpan.FromMilliseconds(4)
     };
 
     protected override unsafe IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
@@ -35,8 +37,10 @@ public class RenderingXControl(RenderingXContext context) : NativeControlHost
         Context.StartEmbedded();
         Context.Resume();
 
+        _eventTimer.Tick -= OnEventTick;
         _eventTimer.Tick += OnEventTick;
-        _eventTimer.Start();
+        if (!_eventTimer.IsEnabled)
+            _eventTimer.Start();
     }
 
     protected override void OnUnloaded(RoutedEventArgs e)

@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Animation;
+using FortnitePorting.Exporting.Types;
 using FortnitePorting.Framework;
 using FortnitePorting.Models.Viewers;
 using FortnitePorting.WindowModels;
@@ -22,12 +23,54 @@ public partial class ModelPreviewWindow : PreviewWindowBase<ModelPreviewWindow, 
         ScrubSlider.AddHandler(PointerPressedEvent, OnScrubPointerPressed, RoutingStrategies.Tunnel);
         ScrubSlider.AddHandler(PointerReleasedEvent, OnScrubPointerReleased, RoutingStrategies.Tunnel);
         ScrubSlider.AddHandler(PointerCaptureLostEvent, OnScrubPointerCaptureLost, RoutingStrategies.Tunnel);
+
+        // Fix Avalonia ToggleSwitch swallowing the first click when returning focus from the 3D viewport
+        AddHandler(PointerPressedEvent, OnToggleSwitchPointerPressed, RoutingStrategies.Tunnel);
+    }
+
+    private void OnToggleSwitchPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+
+        var current = e.Source as Avalonia.Visual;
+        while (current is not null)
+        {
+            if (current is ToggleSwitch toggle)
+            {
+                if (toggle.IsEnabled)
+                {
+                    toggle.IsChecked = !(toggle.IsChecked ?? false);
+                    e.Handled = true;
+                }
+                return;
+            }
+            current = current.Parent as Avalonia.Visual;
+        }
     }
 
     public static void Preview(IEnumerable<UObject> objects, UAnimationAsset? animation = null)
     {
         var window = WindowManager.GetOrShowPreview(() => new ModelPreviewWindow());
         window.WindowModel.LoadScene(objects, animation);
+    }
+
+    public static void PreviewExports(IEnumerable<MeshExport> exports)
+    {
+        var window = WindowManager.GetOrShowPreview(() => new ModelPreviewWindow());
+        window.WindowModel.LoadExports(exports);
+        window.BringToTop();
+    }
+
+    public static async System.Threading.Tasks.Task<ModelPreviewWindow> GetOrOpenForStreamingAsync()
+    {
+        ModelPreviewWindow? window = null;
+        await FortnitePorting.Services.TaskService.RunDispatcherAsync(() =>
+        {
+            window = WindowManager.GetOrShowPreview(() => new ModelPreviewWindow());
+            window.BringToTop();
+        });
+        return window!;
     }
 
     public static bool TryApplyAnimation(UAnimationAsset animation)
@@ -46,7 +89,7 @@ public partial class ModelPreviewWindow : PreviewWindowBase<ModelPreviewWindow, 
         WindowModel.BeginScrub();
     }
 
-    private void OnScrubPointerReleased(object? sender, PointerReleasedEventArgs e)
+    private void OnScrubPointerReleased(object? sender, PointerPressedEventArgs e)
     {
         WindowModel.EndScrub();
     }

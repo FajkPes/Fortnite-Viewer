@@ -1,4 +1,5 @@
 using CUE4Parse.UE4.Assets.Exports.Animation;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using FortnitePorting.Rendering.Renderers;
 
@@ -10,8 +11,12 @@ public class SkeletalMeshComponent : MeshComponent
 
     public USkeletalMesh Mesh { get; }
 
-    public SkeletalMeshComponent(USkeletalMesh mesh, UAnimationAsset? animation = null)
-        : base(new SkeletalMeshRenderer(mesh, animation))
+    public SkeletalMeshComponent(
+        USkeletalMesh mesh,
+        UAnimationAsset? animation = null,
+        Dictionary<int, UMaterialInterface>? overrideMaterials = null,
+        Dictionary<string, UMaterialInterface>? swapMaterials = null)
+        : base(new SkeletalMeshRenderer(mesh, animation, 0, overrideMaterials, swapMaterials))
     {
         Mesh = mesh;
     }

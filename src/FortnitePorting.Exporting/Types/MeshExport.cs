@@ -133,7 +133,7 @@ public class MeshExport : BaseExport
                     };
                 }
                 
-                if (Context.Meta.Settings.ImportLobbyPoses && montage is not null)
+                if ((Context.Meta.Settings.ImportLobbyPoses || Context.Meta.ExportLocation.IsViewer) && montage is not null)
                 {
                     Animation = new AnimExport(montage.Name, montage, [], EExportType.Animation, Context.Meta, null);
                 }

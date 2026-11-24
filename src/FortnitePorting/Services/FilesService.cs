@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DynamicData;
@@ -23,8 +24,20 @@ public partial class FilesService : ObservableObject, IService, IResettable
 
     public string LoadingPercentageText => $"{(LoadedFiles == 0 && TotalFiles == 0 ? 0 : LoadedFiles * 100f / TotalFiles):N0}%";
 
+    private readonly SemaphoreSlim _initLock = new(1, 1);
+    private CancellationTokenSource? _loadCts;
+    private bool _isInitialized;
+
+    public void CancelLoading()
+    {
+        if (!_isInitialized)
+            _loadCts?.Cancel();
+    }
+
     public void Reset()
     {
+        _loadCts?.Cancel();
+        _isInitialized = false;
         RootFileNode.Clear();
         FlatViewAssetCache.Dispose();
         FlatViewAssetCache = new SourceCache<FlatItem, string>(item => item.Path);
@@ -35,20 +48,48 @@ public partial class FilesService : ObservableObject, IService, IResettable
 
     public async Task Initialize()
     {
-        if (UEParse.Provider is null) return;
+        if (_isInitialized || UEParse.Provider is null) return;
 
-        await TaskService.RunDispatcherAsync(() =>
+        await _initLock.WaitAsync();
+        try
         {
-            IsLoading = true;
-            LoadedFiles = 0;
-        });
+            if (_isInitialized || UEParse.Provider is null) return;
 
-        await TaskService.RunAsync(BuildFileList);
+            _loadCts?.Dispose();
+            _loadCts = new CancellationTokenSource();
+            var ct = _loadCts.Token;
 
-        await TaskService.RunDispatcherAsync(() => IsLoading = false);
+            await TaskService.RunDispatcherAsync(() =>
+            {
+                IsLoading = true;
+                LoadedFiles = 0;
+            });
+
+            var completed = false;
+            await TaskService.RunAsync(() => { completed = BuildFileList(ct); });
+
+            if (completed && !ct.IsCancellationRequested)
+            {
+                _isInitialized = true;
+                await TaskService.RunDispatcherAsync(() => IsLoading = false);
+            }
+            else
+            {
+                RootFileNode.Clear();
+                await TaskService.RunDispatcherAsync(() =>
+                {
+                    LoadedFiles = 0;
+                    IsLoading = false;
+                });
+            }
+        }
+        finally
+        {
+            _initLock.Release();
+        }
     }
 
-    private void BuildFileList()
+    private bool BuildFileList(CancellationToken ct)
     {
         var totalFiles = UEParse.Provider.Files.Count;
         TaskService.RunDispatcher(() => TotalFiles = totalFiles);
@@ -59,6 +100,9 @@ public partial class FilesService : ObservableObject, IService, IResettable
 
         foreach (var (_, file) in UEParse.Provider.Files)
         {
+            if (ct.IsCancellationRequested)
+                return false;
+
             processed++;
 
             var path = file.Path;
@@ -103,7 +147,11 @@ public partial class FilesService : ObservableObject, IService, IResettable
             }
         }
 
+        if (ct.IsCancellationRequested)
+            return false;
+
         FlatViewAssetCache.Edit(updater => updater.AddOrUpdate(flatItems));
+        return true;
     }
 
     private bool IsValidFilePath(string path)

@@ -43,12 +43,16 @@ public partial class ExportContext
             Path = exportMat.GetPathName(),
             Name = exportMat.Name,
             Slot = index,
-            Hash = hash
+            Hash = hash,
+            SourceMaterial = exportMat
         };
 
-        AccumulateParameters(exportMat, ref exportMaterial);
-
-        exportMaterial.OverrideBlendMode = (exportMat as UMaterialInstanceConstant)?.BasePropertyOverrides?.BlendMode ?? exportMaterial.BaseBlendMode;
+        // 3D Viewer resolves UMaterialInterface directly via MaterialCache; skip expensive Blender parameter accumulation
+        if (!Meta.ExportLocation.IsViewer)
+        {
+            AccumulateParameters(exportMat, ref exportMaterial);
+            exportMaterial.OverrideBlendMode = (exportMat as UMaterialInstanceConstant)?.BasePropertyOverrides?.BlendMode ?? exportMaterial.BaseBlendMode;
+        }
 
         MaterialCache.Add(exportMaterial);
         return exportMaterial;

@@ -219,13 +219,17 @@ public partial class AssetLoader : ObservableObject
         if (Type.IsCosmetic)
             SortType = EAssetSortType.Season;
         
-        AssetFilter = this
-            .WhenAnyValue(
-                loader => loader.SearchFilter, 
-                loader => loader.ActiveFilters, 
-                loader => loader.UseRegex,
-                loader => loader.SortType
-                )
+        var debouncedSearch = this
+            .WhenAnyValue(loader => loader.SearchFilter)
+            .Throttle(TimeSpan.FromMilliseconds(120), RxApp.TaskpoolScheduler)
+            .DistinctUntilChanged();
+
+        AssetFilter = Observable.CombineLatest(
+                debouncedSearch,
+                this.WhenAnyValue(loader => loader.ActiveFilters),
+                this.WhenAnyValue(loader => loader.UseRegex),
+                this.WhenAnyValue(loader => loader.SortType),
+                (search, filters, regex, sort) => (search, filters, regex, sort))
             .Select(CreateAssetFilter)
             .Merge(_filterRefresh.Select(_ => CreateAssetFilter((SearchFilter, ActiveFilters, UseRegex, SortType))));
         
@@ -249,8 +253,11 @@ public partial class AssetLoader : ObservableObject
 
         var token = _loadCts.Token;
 
+        await UEParse.EnsureAssetRegistryLoadedAsync();
+
+        var classNameSet = new HashSet<string>(ClassNames, StringComparer.Ordinal);
         AssetDatas = UEParse.AssetRegistry
-            .Where(data => ClassNames.Contains(data.AssetClass.Text))
+            .Where(data => classNameSet.Contains(data.AssetClass.Text))
             .ToList();
         AssetDatas.RemoveAll(data => data.AssetName.Text.EndsWith("Random", StringComparison.OrdinalIgnoreCase));
 
@@ -269,7 +276,9 @@ public partial class AssetLoader : ObservableObject
         var manuallyDefinedAssets = ManuallyDefinedAssetsFactory?.Invoke() ?? [];
         TotalAssets = AssetDatas.Count + manuallyDefinedAssets.Length + CustomAssets.Length;
 
-        await Parallel.ForEachAsync(AssetDatas, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(2, Environment.ProcessorCount / 2) },
+        var loadedCount = 0;
+        await Parallel.ForEachAsync(AssetDatas,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 4, 12) },
             async (asset, ct) =>
             {
                 if (token.IsCancellationRequested) return;
@@ -283,7 +292,9 @@ public partial class AssetLoader : ObservableObject
                     Log.Error("{0}", e);
                 }
 
-                LoadedAssets++;
+                var current = Interlocked.Increment(ref loadedCount);
+                if (current % 25 == 0 || current == AssetDatas.Count)
+                    LoadedAssets = current;
             });
 
         foreach (var manualAsset in manuallyDefinedAssets)
@@ -466,25 +477,38 @@ public partial class AssetLoader : ObservableObject
     private static Func<BaseAssetItem, bool> CreateAssetFilter((string, ObservableCollection<FilterItem>, bool, EAssetSortType) values)
     {
         var (searchFilter, filters, useRegex, sortType) = values;
+        var isEmptySearch = string.IsNullOrWhiteSpace(searchFilter);
+        var filterPredicates = filters.Count > 0 ? filters.Select(f => f.Predicate).ToArray() : [];
+        var hasHiddenFilter = filters.Any(f => f.Title.Equals("Hidden Items"));
+
         return asset =>
         {
             if (asset is AssetItem assetItem)
             {
+                if (assetItem.CreationData.IsHidden != hasHiddenFilter)
+                    return false;
+
                 // only use sort "filters" if we arent using any real filters
-                if (string.IsNullOrWhiteSpace(searchFilter) && filters.Count == 0 && !useRegex)
+                if (isEmptySearch && filterPredicates.Length == 0 && !useRegex)
                 {
                     if (sortType is EAssetSortType.Series && assetItem.Series is null)
                         return false;
                 }
 
-                return assetItem.Match(searchFilter, useRegex)
-                       && filters.All(x => x.Predicate.Invoke(assetItem))
-                       && assetItem.CreationData.IsHidden == filters.Any(f => f.Title.Equals("Hidden Items"));
+                if (!isEmptySearch && !assetItem.Match(searchFilter, useRegex))
+                    return false;
+
+                for (var i = 0; i < filterPredicates.Length; i++)
+                {
+                    if (!filterPredicates[i](assetItem))
+                        return false;
+                }
+
+                return true;
             }
 
-            return asset.Match(searchFilter, useRegex);
+            return isEmptySearch || asset.Match(searchFilter, useRegex);
         };
-        
     }
 
     private static SortExpressionComparer<BaseAssetItem> CreateAssetSort((EAssetSortType, bool) values)
