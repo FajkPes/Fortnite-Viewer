@@ -14,6 +14,12 @@
 
 ---
 
+> [!IMPORTANT]
+> **Disclaimer — Viewer Only (No Gameplay):**  
+> **Fajkpes 3D Viewer is strictly a viewing and preservation tool — it is not a game and cannot be used to play Fortnite.** There is **no real gameplay**, **no multiplayer**, and **no networking or matchmaking**. You **cannot** control a character as a player or enter Battle Royale or any game mode. The application only displays **assets, maps, 3D lobbies, a simulated lobby UI, and cosmetic combinations** for browsing and **season/map/lobby preservation**. **No gameplay code exists and none is planned**, as the author has no intention of copying or recreating the game itself.
+
+---
+
 ## Overview
 
 **Fajkpes 3D Viewer** turns Fortnite Porting into a real-time 3D engine capable of streaming and rendering entire Fortnite **World Partition islands**, **live 3D Lobby stages**, **characters**, **sidekicks**, **vehicles**, **VFX**, and **custom offline snapshots** at hundreds of FPS — all inside a lightweight desktop app with **no Unreal Engine installed**.
@@ -142,17 +148,6 @@ This project is still under active development and needs significant work in sev
 - **Characters:** Better handling of complex outfits, dynamic accessories, and edge-case cosmetics (e.g. multi-atlas flipbook-face skins).
 - **General Rendering:** Further refinement of lighting, shadows, reflections, materials, and visual parity across scenes and game versions.
 - **Animated Shaders & Cel / Toon Shaders:** Especially skins and materials that rely on custom animated shaders, dynamic material transitions, or specialized cel-shading / anime-style pipelines.
-
----
-
-## Disclaimer — Viewer Only (No Gameplay)
-
-**Fajkpes 3D Viewer is strictly a viewing and preservation tool — it is not a game and cannot be used to play Fortnite.**
-
-- There is **no real gameplay**, **no multiplayer**, and **no networking or matchmaking**.
-- You **cannot** control a character as a player or enter Battle Royale or any game mode.
-- The application only displays **assets, maps, 3D lobbies, a simulated lobby UI, and cosmetic combinations** for browsing and **season/map/lobby preservation**.
-- **No gameplay code exists and none is planned**, as the author has no intention of copying or recreating the game itself.
 
 ---
 
