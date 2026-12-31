@@ -198,6 +198,7 @@ Distributed under the [**GNU General Public License v3.0**](LICENSE), in accorda
 ### Project Credits
 
 - **Idea, reviewer and the one who is commanding the AI:** FajkPes
+
 Btw, Even with AI this took like a month to get working properly. I think it was like 500+ prompts and litte tweaking with the materials and lightning, and especially the colors/biomes and the rendering of the tress.
 - **Coding:** 100% AI-generated using Google Antigravity *(Models: Neon High (40%), Helium Extra High (60%) approximately)*
 
