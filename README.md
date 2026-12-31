@@ -6,7 +6,7 @@
 
 [![Based on Fortnite Porting](https://img.shields.io/badge/Based%20on-Fortnite%20Porting-blueviolet?logo=github)](https://github.com/h4lfheart/FortnitePorting)
 [![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue)](LICENSE)
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows)](https://github.com/fajkpes/FortniteViewer/releases)
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows)](https://github.com/FajkPes/Fortnite-Viewer/releases)
 [![Renderer: OpenGL 4.6 MDI + Rust AVX2](https://img.shields.io/badge/Renderer-OpenGL%204.6%20MDI%20%2B%20Rust%20AVX2-green)](src/FortnitePorting.Rendering)
 [![UE Runtime: None](https://img.shields.io/badge/Unreal%20Engine%20Runtime-None%20(100%25%20Custom)-orange)](#100-custom-rendering-engine-zero-unreal-engine-runtime)
 
@@ -30,7 +30,7 @@
 
 - This viewer **does not embed, link, or ship any Unreal Engine code, DLLs, or runtime**.
 - Asset deserialization (`.pak` / `.utoc` / `.ucas` / `.uasset`) uses open-source [**CUE4Parse**](https://github.com/FabianFG/CUE4Parse) paired with custom C# material, blueprint, spline, terrain, and animation parsers.
-- All rendering, culling, physics, shadows, post-processing, and UI run on a **custom OpenGL 4.6 (GLSL) + Native Rust AVX2+FMA + Avalonia** engine written from scratch. *(A handful of standard mathematical shading formulas — exponential height/local fog integrals, `EnvBRDFApprox`, and two-sided foliage translucency — are adapted into GLSL to match how Fortnite's cooked assets are authored.)*
+- Rendering, culling, physics, shadows, post-processing, and custom UI views are built using a **custom OpenGL 4.6 (GLSL) + Native Rust AVX2+FMA** pipeline on top of open-source **Avalonia** and the **Fortnite Porting** application base. *(A handful of standard mathematical shading formulas — exponential height/local fog integrals, `EnvBRDFApprox`, and two-sided foliage translucency — are adapted into GLSL to match how Fortnite's cooked assets are authored.)*
 
 ---
 
@@ -135,7 +135,7 @@ First connect your own local Fortnite game files and load a scene — the viewer
 | `sky_only` (`v4.3.0`) | **`645.9 FPS`** (`12` DC, `33.1K` tris) | World-AABB & giant-mesh culling |
 | Steady RAM (`v4.3.0`) | **`6,258 MB`** (`PeakRAM` `6,356 MB` in `v4.2.85`) | `FailedTex=0`, `DiskW=41 MB` full load + bench |
 | Live Cold Load (`v4.2.73`) | **`41.7 s`** *(was `82.8 s`, `-49.6%`)* | Full `1,906` cells (`218K` meshes) |
-| Offline `.fpmap` Load (`v4.2.74`) | **`8.4 s`** *(`7.8×` faster)* | `1.08 GB` Zstd snapshot, zero game files |
+| Offline `.fpmap` Load (`v4.2.74`) | **`8.4 s`** *(`7.8×` faster)* | `1.08 GB` Zstd snapshot *(exported from local game files)* |
 
 ---
 
@@ -167,21 +167,20 @@ This project is still under active development and needs significant work in sev
 
 ## Running & Building
 
-- **Requirements:** Windows x64, OpenGL 4.6 GPU (NVIDIA or AMD), optional local Fortnite installation (`v43.12` / `v44.10`) or `.fpmap`/`.flobby`/`.fdat` snapshots.
+- **Requirements:** Windows x64, OpenGL 4.6 GPU (NVIDIA or AMD), and a local Fortnite installation (`v44.10` / `v43.12` verified) to load scenes live and export compact snapshots — or previously self-exported `.fpmap`/`.flobby`/`.fdat` snapshots.
 - **Run Release Build:**
-  `src/FortnitePorting/bin/Release/net10.0/win-x64/FortnitePorting.exe` *(or double-click `Start FortniteViewer.bat` in the workspace root)*.
+  `FortnitePorting.exe` from the [GitHub Releases](https://github.com/FajkPes/Fortnite-Viewer/releases) ZIP *(or after building: `src/FortnitePorting/bin/Release/net10.0/win-x64/FortnitePorting.exe`)*.
 - **Build from Source:** Requires [.NET 10 SDK](https://dotnet.microsoft.com/download) (and [Rust](https://rustup.rs/) only if rebuilding `src/FortnitePorting.NativeRust`):
   ```sh
   dotnet build src/FortnitePorting/FortnitePorting.csproj -c Release
   ```
-- **Release & Version-Sync Script:** `Scripts/build-release.ps1 -CheckVersionSync` *(checks GLSL 7-bit ASCII, syncs versions across all projects, builds `FortnitePorting` + `VfsExplorer`)*.
+- **Note on Submodules:** `external/CUE4Parse` points to the companion fork [**FajkPes/CUE4Parse**](https://github.com/FajkPes/CUE4Parse) (`ba6a5576`), so clone with `git clone --recurse-submodules`.
 
-### Documentation & Companion Tools
+### Documentation
 - [**CHANGELOG.md**](CHANGELOG.md) — Full per-version release history (`v4.3.4` and earlier)
 - [**docs/PROJECT_MEMORY.md**](docs/PROJECT_MEMORY.md) — Verified technical findings & asset quirks
 - [**docs/PERF_HISTORY.md**](docs/PERF_HISTORY.md) — Versioned benchmark history
 - [**docs/CODEBASE_MAP.md**](docs/CODEBASE_MAP.md) · [**docs/INDEX.md**](docs/INDEX.md) · [**docs/game-files/INDEX.md**](docs/game-files/INDEX.md)
-- **VFS Explorer** (`../_VFS explorer/Start VfsExplorer.bat`) — Fast standalone Fortnite asset browser, multi-version switcher & UE Reference Viewer
 
 ---
 
@@ -209,7 +208,7 @@ Distributed under the [**GNU General Public License v3.0**](LICENSE), in accorda
 
 - **Idea, reviewer and the one who is commanding the AI:** FajkPes
 
-Btw, Even with AI this took like a month to get working properly. I think it was like 500+ prompts and lots of little tweaking of the materials and lightning, and especially the colors/biomes and the rendering of the tress (that was painly slow).
+Btw, even with AI this took like a month to get working properly. I think it was like 500+ prompts and lots of little tweaking of the materials and lighting, and especially the colors/biomes and the rendering of the trees (that was painfully slow).
 - **Coding:** 100% AI-generated using Google Antigravity *(Models: Neon High (40%), Helium Extra High (60%) approximately)*
 
 *A huge thank you to [**h4lfheart**](https://github.com/h4lfheart/FortnitePorting), the original author of Fortnite Porting, and all its contributors. Apologies for using Fortnite Porting as the base for this project — it simply felt like a great foundation and starting point for building this viewer.*
