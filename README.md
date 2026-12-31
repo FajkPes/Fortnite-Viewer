@@ -141,11 +141,21 @@ Export scenes you load into compact, portable **Zstd-compressed** archives and r
 
 ## Asset Loading Coverage & Current Status
 
-Across tested Fortnite builds (`v44.10` / `v43.12`), the viewer currently loads roughly **~90%** of supported content overall:
+Estimated parity figures taken from the project's internal audit table ([`docs/PLAN_TOMORROW.md`](docs/PLAN_TOMORROW.md), `v4.2.84`, plus `v4.3.4` cel-shaded skin audit in [`CHANGELOG.md`](CHANGELOG.md)):
 
-- **World & Terrain:** ~90% *(heightmaps, weightmaps, biomes, roads/splines, caves, HLODs, grass, ground scatter, oceans/rivers/waterfalls)*
-- **Assets, Props & Cosmetics:** ~90% *(static/skeletal meshes, outfits, backblings, pickaxes, kicks, gliders, sidekicks, vehicles, emotes, audio)*
-- **VFX / Niagara & Materials:** ~90% *(particle sprites, decals, material instance chains, PBR textures, and core shader setups)*
+| Area | Coverage | Status & Known Gaps |
+|---|---:|---|
+| **Static & Skeletal Meshes** | **98%** | Vault doors, tunnels, `41/41` world-pole ziplines verified |
+| **Materials & Shaders** | **96%** | `WHITE_MAT` `29/1281` (`2.26%`, `0` errors), `UMaterialInstanceDynamic` & `DeferredDecal` live |
+| **Cosmetics, Animations & Styles** | **96%** | `50/50` clean multi-era outfits (`204` slots); `v4.3.4` 12-skin cel audit **`11/12`** spotless *(missing `vec2 UV1`, `shoeMorph*`, reactive curves, `AnimNotify` props, multi-atlas flipbook faces)* |
+| **Modularity, Naming & Debug Tools** | **95%** | `VFX_DIAG`, `DECAL_DIAG`, `STAT GPU`, `skin-audit-100`, `snapshot-verify` |
+| **Maps, Terrain & RVT** | **92%** | Real `UDecalComponent` deferred decals live; missing `PCG`, `LandscapeSplineActor` & `MeshPartition` parser |
+| **3D Lobbies (`4410` / `4400` / `v43.12`)** | **91%** | External CMS desert/ship backdrop image missing locally |
+| **Lighting, Sky, Water & Cameras** | **90%** | Linear HDR, Dual-Kawase bloom, `PCF9` shadows, SSR water; optional spot-light shadows remain |
+| **Custom Lobby UI** | **90%** | Missing 3D car preview, wrap shader preview & `Contrail` catalog |
+| **VFX (`Niagara`)** | **74%** | SubUV 2-frame crossfade, streaks & lifetime curves work; true 3D Niagara Mesh/Ribbon geometry & emitter curves still open |
+
+*(Out of scope for now: LEGO assemblies, `SoundCue`/`MetaSound`/`Voice` runtime graphs, and Nanite virtualized geometry.)*
 
 ### Areas Still Needing Major Improvement
 This project is still under active development and needs significant work in several areas:
