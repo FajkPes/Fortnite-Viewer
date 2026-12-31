@@ -15,8 +15,9 @@
 ---
 
 > [!IMPORTANT]
-> **Disclaimer — Viewer Only (No Gameplay):**  
-> **Fajkpes 3D Viewer is strictly a viewing and preservation tool — it is not a game and cannot be used to play Fortnite.** There is **no real gameplay**, **no multiplayer**, and **no networking or matchmaking**. You **cannot** control a character as a player or enter Battle Royale or any game mode. The application only displays **assets, maps, 3D lobbies, a simulated lobby UI, and cosmetic combinations** for browsing and **season/map/lobby preservation**. **No gameplay code exists and none is planned**, as the author has no intention of copying or recreating the game itself.
+> **Disclaimer — Viewer Only (No Gameplay & No Game Files):**  
+> **Fajkpes 3D Viewer is strictly a viewing and preservation tool — it is not a game and cannot be used to play Fortnite.** There is **no real gameplay**, **no multiplayer**, and **no networking or matchmaking**. You **cannot** control a character as a player or enter Battle Royale or any game mode. The application only displays **assets, maps, 3D lobbies, a simulated lobby UI, and cosmetic combinations** for browsing and **season/map/lobby preservation**. **No gameplay code exists and none is planned**, as the author has no intention of copying or recreating the game itself.  
+> **No Fortnite game files are included.** You must have Fortnite downloaded locally and connect its game files directory in the app; the viewer will automatically detect the game version and attempt to open it.
 
 ---
 
@@ -33,6 +34,8 @@
 ---
 
 ## Supported Game Versions & Maps
+
+> **Note:** No game files are bundled with this viewer. Point the app to your own local Fortnite installation — it automatically reads the installed version and attempts to load it. The builds below are the primary verified versions; other versions may load partially or require updates.
 
 | Fortnite Build | Engine Format | Supported Maps | Supported 3D Lobbies | Notes |
 |---|---|---|---|---|
