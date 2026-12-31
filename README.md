@@ -42,7 +42,7 @@
 |---|---|---|---|---|
 | **v44.10** *(Primary)* | `UE 6.0.0` | **Chapter 8 — `Vega_Terrain`** | `BP_Season4410Lobby` *(Winterfest)*, `BP_Season4400Lobby` *(Infinity)* | Full World Partition + `EDL`, biome snow/cherry/slurp, MegaWall, decals, VFX |
 | **v43.12** | `UE 6.0.0` | **Chapter 7 Miniseason — `Delilah`** | `BP_Season4300Lobby` *(Tropical Beach)* | Full-res `StreamOnDemand` cosmetics, desert sand, `Cubemap_S8_Day` IBL |
-| **Offline Mode** *(No game files)* | `.fpmap` / `.flobby` / `.fdat` | Any exported `.fpmap` island | Any exported `.flobby` stage | Launch directly via `EFortniteVersion.None` / **Start Offline** |
+| **Offline Mode** *(Self-exported snapshots)* | `.fpmap` / `.flobby` / `.fdat` | Your own exported `.fpmap` islands | Your own exported `.flobby` stages | First load from your local Fortnite install, export compact snapshots for preservation, then reopen anytime via `EFortniteVersion.None` / **Start Offline** |
 
 ---
 
@@ -72,7 +72,7 @@
 - **Animation & Physics:** `DynamicBoneSolver` for hair, capes & floppy ears, `FacialPoseEvaluator` with natural blinking & resting lobby smile, and pose timeline scrubbing.
 
 ### Custom Offline Snapshots (`.fpmap` / `.flobby` / `.fdat`) & `Game` Tab
-Export scenes you load into compact, portable **Zstd-compressed** archives and reopen them **without game files** (or hybrid-combined with live VFS):
+First connect your own local Fortnite game files and load a scene — the viewer can then export it into **compact, Zstd-compressed archives** for long-term preservation and safekeeping. Once exported, you can reopen those snapshots anytime without keeping the full game installation around (or hybrid-combine them with live VFS):
 - **`.fpmap`** — Full or geometry-only island snapshot (geometries, textures, terrain LODs, weightmaps, water, atmosphere, LUT, `2048×2048` minimap, exact world matrices). **`Vega_Terrain` ≈ `1.08 GB`, loads in `8.4 s` vs `65.8 s` live (`7.8×` faster)!**
 - **`.flobby`** — Standalone 3D Lobby stage snapshot (`~14 MB`, loads in **`~194 ms`**).
 - **`.fdat`** — Incrementally updatable, SHA-256 deduplicated Locker pack storing only equipped/loaded outfits, sidekicks, kicks, emotes, icons & baked idles (`~13–19 MB`).
