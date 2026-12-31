@@ -129,6 +129,33 @@ Export scenes you load into compact, portable **Zstd-compressed** archives and r
 
 ---
 
+## Asset Loading Coverage & Current Status
+
+Across tested Fortnite builds (`v44.10` / `v43.12`), the viewer currently loads roughly **~90%** of supported content overall:
+
+- **World & Terrain:** ~90% *(heightmaps, weightmaps, biomes, roads/splines, caves, HLODs, grass, ground scatter, oceans/rivers/waterfalls)*
+- **Assets, Props & Cosmetics:** ~90% *(static/skeletal meshes, outfits, backblings, pickaxes, kicks, gliders, sidekicks, vehicles, emotes, audio)*
+- **VFX / Niagara & Materials:** ~90% *(particle sprites, decals, material instance chains, PBR textures, and core shader setups)*
+
+### Areas Still Needing Major Improvement
+This project is still under active development and needs significant work in several areas:
+- **Characters:** Better handling of complex outfits, dynamic accessories, and edge-case cosmetics (e.g. multi-atlas flipbook-face skins).
+- **General Rendering:** Further refinement of lighting, shadows, reflections, materials, and visual parity across scenes and game versions.
+- **Animated Shaders & Cel / Toon Shaders:** Especially skins and materials that rely on custom animated shaders, dynamic material transitions, or specialized cel-shading / anime-style pipelines.
+
+---
+
+## Disclaimer — Viewer Only (No Gameplay)
+
+**Fajkpes 3D Viewer is strictly a viewing and preservation tool — it is not a game and cannot be used to play Fortnite.**
+
+- There is **no real gameplay**, **no multiplayer**, and **no networking or matchmaking**.
+- You **cannot** control a character as a player or enter Battle Royale or any game mode.
+- The application only displays **assets, maps, 3D lobbies, a simulated lobby UI, and cosmetic combinations** for browsing and **season/map/lobby preservation**.
+- **No gameplay code exists and none is planned**, as the author has no intention of copying or recreating the game itself.
+
+---
+
 ## Running & Building
 
 - **Requirements:** Windows x64, OpenGL 4.6 GPU (NVIDIA or AMD), optional local Fortnite installation (`v43.12` / `v44.10`) or `.fpmap`/`.flobby`/`.fdat` snapshots.
@@ -166,3 +193,10 @@ This project is a fork/derivative of [**Fortnite Porting**](https://github.com/h
 
 Distributed under the [**GNU General Public License v3.0**](LICENSE), in accordance with upstream Fortnite Porting.  
 *This is an independent community project and is not affiliated with, endorsed by, or sponsored by Epic Games. Fortnite and related marks are trademarks of Epic Games.*
+
+---
+
+### Project Credits
+
+- **Idea and reviewer:** FajkPes
+- **Coding:** Google Antigravity *(Models: Neon High (40%), Helium Extra High (60%) approximately)*
