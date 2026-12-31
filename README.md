@@ -194,4 +194,6 @@ Distributed under the [**GNU General Public License v3.0**](LICENSE), in accorda
 ### Project Credits
 
 - **Idea and reviewer:** FajkPes
-- **Coding:** Google Antigravity *(Models: Neon High (40%), Helium Extra High (60%) approximately)*
+- **Coding:** 100% AI-generated using Google Antigravity *(Models: Neon High (40%), Helium Extra High (60%) approximately)*
+
+*A huge thank you to [**h4lfheart**](https://github.com/h4lfheart/FortnitePorting), the original author of Fortnite Porting, and all its contributors. Apologies for using Fortnite Porting as the base for this project — it simply felt like a great foundation and starting point for building this viewer.*
