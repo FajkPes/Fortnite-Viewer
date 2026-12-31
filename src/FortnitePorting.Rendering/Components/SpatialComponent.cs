@@ -10,6 +10,13 @@ public class SpatialComponent : Component
     }
     
     public Transform Transform;
+    public Matrix4? ExactMatrixOverride;
+
+    private Vector3 _cachedPos;
+    private Quaternion _cachedRot;
+    private Vector3 _cachedScale;
+    private Matrix4 _cachedLocal;
+    private bool _hasCachedLocal;
 
     public Vector3 WorldPosition
     {
@@ -26,11 +33,22 @@ public class SpatialComponent : Component
     {
         get
         {
-            var translation = Matrix4.CreateTranslation(Transform.Position);
-            var rotation = Matrix4.CreateFromQuaternion(Transform.Rotation);
-            var scale = Matrix4.CreateScale(Transform.Scale);
-        
-            return scale * rotation * translation;
+            if (ExactMatrixOverride.HasValue)
+                return ExactMatrixOverride.Value;
+
+            var t = Transform;
+            if (_hasCachedLocal && _cachedPos == t.Position && _cachedRot == t.Rotation && _cachedScale == t.Scale)
+                return _cachedLocal;
+
+            _cachedPos = t.Position;
+            _cachedRot = t.Rotation;
+            _cachedScale = t.Scale;
+            var translation = Matrix4.CreateTranslation(t.Position);
+            var rotation = Matrix4.CreateFromQuaternion(t.Rotation);
+            var scale = Matrix4.CreateScale(t.Scale);
+            _cachedLocal = scale * rotation * translation;
+            _hasCachedLocal = true;
+            return _cachedLocal;
         }
     }
 

@@ -34,15 +34,32 @@ public partial class HomeViewModel(
     {
         TaskService.Run(async () =>
         {
-            var newsResponse = await _api.FortnitePorting.News();
-            News = [..newsResponse.Entries.OrderByDescending(entry => entry.Date)];
+            var newsTask = Task.Run(async () =>
+            {
+                try
+                {
+                    var newsResponse = await _api.FortnitePorting.News();
+                    News = [..newsResponse.Entries.OrderByDescending(entry => entry.Date)];
+                }
+                catch { }
+            });
 
-            var featuredArtResponse = await _api.FortnitePorting.FeaturedArt();
-            var featured = featuredArtResponse.Entries.ToList();
-            featured.Shuffle();
-            FeaturedArt = [..featured];
+            var featuredTask = Task.Run(async () =>
+            {
+                try
+                {
+                    var featuredArtResponse = await _api.FortnitePorting.FeaturedArt();
+                    var featured = featuredArtResponse.Entries.ToList();
+                    featured.Shuffle();
+                    FeaturedArt = [..featured];
+                }
+                catch { }
+            });
 
-            await _UEParse.LoadCoreSessionAsync();
+            var ueParseTask = !_UEParse.FinishedLoading && !_UEParse.IsLoading && !_UEParse.IsOfflineMode
+                ? _UEParse.LoadCoreSessionAsync()
+                : Task.CompletedTask;
+            await Task.WhenAll(newsTask, featuredTask, ueParseTask);
         });
 
         if (!_settings.Application.DontAskAboutKofi &&

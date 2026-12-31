@@ -21,6 +21,9 @@ struct GpuMaterialData {
     uint  flags;
     float alphaCutoff;
     vec4  baseColorTint;
+    uvec2 emissive;
+    uvec2 emissivePad;
+    vec4  emissiveColor;
 };
 
 layout(std430, binding = 2) readonly buffer MaterialBuffer {
@@ -33,16 +36,19 @@ layout(std430, binding = 3) readonly buffer DrawMaterialBuffer {
 
 void main()
 {
-    uint matIdx = uDrawMaterialIds[fDrawId];
-    GpuMaterialData mat = uMaterials[matIdx];
-    bool hasOpacity = (mat.flags & 8u) != 0u;
-    uvec2 h = hasOpacity ? mat.opacityMask : mat.diffuse0;
+    uint matIdx = uDrawMaterialIds[fDrawId] & 0x00FFFFFFu;
+    uint mFlags = uMaterials[matIdx].flags;
+    bool hasOpacity = (mFlags & 8u) != 0u;
+    uint opCh = (mFlags >> 12u) & 3u;
+    uvec2 h = hasOpacity ? uMaterials[matIdx].opacityMask : uMaterials[matIdx].diffuse0;
     if (h.x != 0u || h.y != 0u)
     {
+        // Use mip-zero in shadow maps too so distant tree canopies keep full shadow coverage
+        vec4 texVal = textureLod(sampler2D(h), fTexCoord, 0.0);
         float alpha = hasOpacity
-            ? texture(sampler2D(h), fTexCoord).r
-            : texture(sampler2D(h), fTexCoord).a;
-        if (alpha < mat.alphaCutoff)
+            ? ((opCh == 1u) ? texVal.g : (opCh == 2u) ? texVal.b : texVal.r)
+            : texVal.a;
+        if (alpha < min(uMaterials[matIdx].alphaCutoff, 0.35))
             discard;
     }
 }

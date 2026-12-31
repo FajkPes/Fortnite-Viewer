@@ -114,7 +114,7 @@ public partial class AssetInfo : Base.BaseAssetInfo
                 var propIcon = prop.GetAnyOrDefault<UTexture2D>("SmallPreviewImage", "LargePreviewImage", "Icon", "LargeIcon");
                 propIcon ??= prop.GetDataListItem<UTexture2D>("SmallPreviewImage", "LargePreviewImage", "Icon", "LargeIcon");
         
-                if (propIcon?.Decode()?.ToWriteableBitmap() is not { } propBitmap)
+                if (propIcon?.Decode(maxMipSize: 128)?.ToWriteableBitmap() is not { } propBitmap)
                     continue;
                 
                 styleDatas.Add(new ObjectStyleData(prop.Name, prop, propBitmap)

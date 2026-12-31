@@ -29,12 +29,18 @@ public static unsafe class BindlessTextureManager
         public ulong Specular2;    // offset 80
         public ulong Specular3;    // offset 88
         public ulong OpacityMask;  // offset 96
-        public uint Flags;         // offset 104: bit0=useLayers, bit1=alphaMask, bit2=translucent, bit3=hasOpacityMask, bits4..7=maxLayer, bits8..11=allowRvt
+        public uint Flags;         // offset 104: bit0=useLayers, bit1=alphaMask, bit2=translucent, bit3=hasOpacityMask, bits4..7=maxLayer, bits8..11=allowRvt, bits12..13=opCh, bits14..17=opLayers, bits18..19=sfxL2, bits20..21=sfxEm, bits22..23=specLayout, bit24=hasEmissiveTex
         public float AlphaCutoff;  // offset 108
         public float TintR;        // offset 112
         public float TintG;        // offset 116
         public float TintB;        // offset 120
-        public float TintPad;      // offset 124 -> total = 128 bytes (exact std430 alignment!)
+        public float TintPad;      // offset 124
+        public ulong Emissive;     // offset 128
+        public ulong EmissivePad;  // offset 136
+        public float EmissiveR;    // offset 144
+        public float EmissiveG;    // offset 148
+        public float EmissiveB;    // offset 152
+        public float EmissivePad2; // offset 156 -> total = 160 bytes (exact std430 alignment!)
     }
 
     private static delegate* unmanaged[Stdcall]<int, ulong> _glGetTextureHandleARB;
@@ -147,7 +153,7 @@ public static unsafe class BindlessTextureManager
         var defNorm = RenderMaterial.DefaultNormal.Value;
         var defSpec = RenderMaterial.DefaultSpecular.Value;
 
-        var d0 = GetResidentHandle(mat.Diffuse[0] ?? defDiff);
+        var d0 = (mat.IsAdditive && (mat.Diffuse[0] is null || ReferenceEquals(mat.Diffuse[0], defDiff))) ? 0UL : GetResidentHandle(mat.Diffuse[0] ?? defDiff);
         var d1 = GetResidentHandle(mat.Diffuse[1] ?? mat.Diffuse[0] ?? defDiff);
         var d2 = GetResidentHandle(mat.Diffuse[2] ?? mat.Diffuse[0] ?? defDiff);
         var d3 = GetResidentHandle(mat.Diffuse[3] ?? mat.Diffuse[0] ?? defDiff);
@@ -163,21 +169,84 @@ public static unsafe class BindlessTextureManager
         var s3 = GetResidentHandle(mat.SpecularMasks[3] ?? mat.SpecularMasks[0] ?? defSpec);
 
         var op = GetResidentHandle(mat.OpacityMask ?? defDiff);
+        var em = mat.Emissive is not null ? GetResidentHandle(mat.Emissive) : 0UL;
 
+        var isOctImpostor = mat.IsImpostor
+                            && mat.ImpostorFramesXY >= 2.0f
+                            && mat.Diffuse[0] is { Width: >= 64, Height: >= 64 }
+                            && !ReferenceEquals(mat.Diffuse[0], defDiff);
+
+        var hasCustomOpacityMask = mat.OpacityMask is not null
+                                   && !isOctImpostor
+                                   && (mat.IsMasked
+                                       || mat.IsVolumetricOverlay
+                                       || mat.IsSplineRoad
+                                       || (mat.IsTranslucent && mat.SfxLayer2MaskChannel < 0 && mat.SfxEmissiveChannel < 0));
         uint flags = 0;
         if (mat.UseLayers) flags |= 1u << 0;
-        if (mat.IsMasked) flags |= 1u << 1;
+        if (mat.IsMasked || isOctImpostor) flags |= 1u << 1;
         if (mat.IsTranslucent) flags |= 1u << 2;
-        if (mat.OpacityMask is not null) flags |= 1u << 3;
+        if (hasCustomOpacityMask) flags |= 1u << 3;
         var maxLayer = (uint)Math.Clamp(mat.MaxLayer, 1, 4);
         flags |= (maxLayer & 0xFu) << 4;
-        var rvt = (uint)(mat.IsWaterSurface ? 3 : mat.IsBiomeGrass ? 2 : mat.IsTerrainRock ? 1 : mat.IsPropRock ? 4 : 0);
+        var rvt = (uint)mat.GetRvtMode();
         flags |= (rvt & 0xFu) << 8;
+        flags |= ((uint)mat.OpacityMaskChannel & 0x3u) << 12;
+        flags |= ((uint)mat.OpacityMaskLayerMask & 0xFu) << 14;
+        if (mat.OpacityMask is not null && mat.SfxLayer2MaskChannel >= 0)
+            flags |= ((uint)(mat.SfxLayer2MaskChannel + 1) & 0x3u) << 18;
+        if (mat.OpacityMask is not null && mat.SfxEmissiveChannel >= 0)
+            flags |= ((uint)(mat.SfxEmissiveChannel + 1) & 0x3u) << 20;
+        var specLayout = (uint)((mat.SwizzleRoughnessToGreen && mat.SpecularMaskLayout == 0) ? 4 : mat.SpecularMaskLayout);
+        flags |= (specLayout & 0x3u) << 22;
+        if (em != 0UL) flags |= 1u << 24;
+        if (mat.IsMatteNaturalSurface) flags |= 1u << 25;
+        if (mat.IsAdditive) flags |= 1u << 26;
+        if (isOctImpostor) flags |= 1u << 27;
+        if (mat.IsVolumetricOverlay) flags |= 1u << 28;
+        if (mat.IsSplineRoad) flags |= 1u << 29;
+        if (mat.IsTwoSidedFoliage) flags |= 1u << 30;
+        if (mat.IsUnlit) flags |= 1u << 31;
+
+        var emCol = mat.EmissiveColor;
+        if (emCol == Vector3.Zero && (mat.SfxEmissiveChannel >= 0 || em != 0UL))
+            emCol = mat.SfxEmissiveChannel >= 0 ? new Vector3(1.25f, 1.02f, 0.66f) : new Vector3(0.85f, 0.85f, 0.85f);
+
+        // Pack zero-cost PBR parity fields into the 63 unused bits of EmissivePad (exact 160-byte std430 struct unchanged!):
+        // .x (low 32):  bit0=specLayout bit2, bit1=IsVehicleLightMask, bit2=HasRealSpecularMap, bit3=HasRealDiffuse,
+        //               bit4=IsArchWindowGlass, bit5=TintAllLayers, bit6=IsModulate, bit7=IsHlodFlatten,
+        //               bits8..15=RoughnessMin, bits16..23=RoughnessMax, bits24..31=ScalarMetallic (255=disabled)
+        // .y (high 32): bits0..7=ScalarRoughness (255=disabled), bits8..15=ClearCoatWeight, bits16..23=ClearCoatRoughness,
+        //               bit24=CanUseTreeWpo, bits25..26=DirtPathEndMode (0=mid, 1=IsEnd, 2=InvertEnd),
+        //               bits27..29=ShadingModelId (0=Lit, 1=SSS, 2=Hair, 3=Cloth/Fur, 4=Eye, 5=ClearCoat)
+        static uint Quantize255(float v) => (uint)Math.Clamp((int)MathF.Round(v * 255f), 0, 255);
+        static uint QuantizeOpt254(float v) => v < 0f ? 255u : (uint)Math.Clamp((int)MathF.Round(v * 254f), 0, 254);
+
+        var hasRealDiffuse = mat.Diffuse[0] is { Width: > 1 } or { Height: > 1 };
+        var padLo = ((specLayout >> 2) & 1u)
+                  | (mat.IsVehicleLightMask ? (1u << 1) : 0u)
+                  | (mat.HasRealSpecularMap ? (1u << 2) : 0u)
+                  | (hasRealDiffuse ? (1u << 3) : 0u)
+                  | (mat.IsArchWindowGlass ? (1u << 4) : 0u)
+                  | (mat.TintAllLayers ? (1u << 5) : 0u)
+                  | (mat.IsModulate ? (1u << 6) : 0u)
+                  | (mat.IsHlodFlatten ? (1u << 7) : 0u)
+                  | (Quantize255(mat.RoughnessMin) << 8)
+                  | (Quantize255(mat.RoughnessMax) << 16)
+                  | (QuantizeOpt254(mat.ScalarMetallic) << 24);
+        var padHi = QuantizeOpt254(mat.ScalarRoughness)
+                  | (Quantize255(mat.ClearCoatWeight) << 8)
+                  | (Quantize255(mat.ClearCoatRoughness) << 16)
+                  | (mat.CanUseTreeWpo ? (1u << 24) : 0u)
+                  | (((uint)Math.Clamp(mat.DirtPathEndMode, 0, 2) & 3u) << 25)
+                  | (((uint)Math.Clamp(mat.ShadingModelId, 0, 7) & 7u) << 27);
+        var packedEmissivePad = padLo | ((ulong)padHi << 32);
 
         var idx = _materialCount;
         if (idx >= _cpuMaterials.Length)
             Array.Resize(ref _cpuMaterials, _cpuMaterials.Length * 2);
 
+        var impFrames = mat.ImpostorFramesXY > 0.5f ? mat.ImpostorFramesXY : 8.0f;
         _cpuMaterials[idx] = new GpuMaterialData
         {
             Diffuse0 = d0,
@@ -194,17 +263,63 @@ public static unsafe class BindlessTextureManager
             Specular3 = s3,
             OpacityMask = op,
             Flags = flags,
-            AlphaCutoff = mat.AlphaCutoff,
+            AlphaCutoff = isOctImpostor ? 0.36f : mat.AlphaCutoff,
             TintR = mat.BaseColorTint.X,
             TintG = mat.BaseColorTint.Y,
             TintB = mat.BaseColorTint.Z,
-            TintPad = 0f
+            TintPad = isOctImpostor ? (mat.ImpostorBaseColorIsSrgb ? -impFrames : impFrames) : 0f,
+            Emissive = em,
+            EmissivePad = packedEmissivePad,
+            EmissiveR = emCol.X,
+            EmissiveG = emCol.Y,
+            EmissiveB = emCol.Z,
+            EmissivePad2 = isOctImpostor ? mat.ImpostorMeshSize : (IsMeshPartitionMaterial(mat) ? -3.0f : (IsFogCloudMaterial(mat) ? -2.0f : (mat.IsVfxMaterial ? -1.0f : 0.0f)))
         };
 
         _materialCount++;
         mat.GpuMaterialIndex = idx;
         mat.GpuMaterialGeneration = Generation;
         return (uint)idx;
+    }
+
+    public static bool IsMeshPartitionMaterial(RenderMaterial mat)
+    {
+        var n = mat.SourceName;
+        if (string.IsNullOrEmpty(n)) return false;
+        return n.StartsWith("CompiledSectionMIC", StringComparison.OrdinalIgnoreCase)
+            || n.Contains("MeshPartition", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsFogCloudMaterial(RenderMaterial mat)
+    {
+        if (mat.IsVolumetricOverlay) return true;
+        var sn = mat.SourceName;
+        var bn = mat.BaseMaterialName;
+        return (!string.IsNullOrEmpty(sn) && (
+                sn.Contains("LowCloud", StringComparison.OrdinalIgnoreCase)
+                || sn.Contains("ContinentalCloud", StringComparison.OrdinalIgnoreCase)
+                || sn.Contains("FogCover", StringComparison.OrdinalIgnoreCase)
+                || sn.Contains("FogSheet", StringComparison.OrdinalIgnoreCase)
+                || sn.Contains("FogVolume", StringComparison.OrdinalIgnoreCase)
+                || sn.Contains("CloudLayer", StringComparison.OrdinalIgnoreCase)
+                || sn.Contains("SimpleFog", StringComparison.OrdinalIgnoreCase)))
+            || (!string.IsNullOrEmpty(bn) && (
+                bn.Contains("LowCloud", StringComparison.OrdinalIgnoreCase)
+                || bn.Contains("ContinentalCloud", StringComparison.OrdinalIgnoreCase)
+                || bn.Contains("FogSheet", StringComparison.OrdinalIgnoreCase)
+                || bn.Contains("FogVolume", StringComparison.OrdinalIgnoreCase)
+                || bn.Contains("SimpleFog", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    public static void PreRegisterMaterials(IEnumerable<RenderMaterial> materials)
+    {
+        if (!_supported) return;
+        foreach (var mat in materials)
+        {
+            if (mat is not null)
+                GetOrRegisterMaterialIndex(mat);
+        }
+        FlushAndBindMaterialSsbo(2);
     }
 
     public static void FlushAndBindMaterialSsbo(uint bindingIndex = 2)
@@ -221,7 +336,7 @@ public static unsafe class BindlessTextureManager
             while (newCap < _materialCount) newCap *= 2;
 
             GL.BindBuffer(BufferTarget.ShaderStorageBuffer, _materialSsbo);
-            GL.BufferData(BufferTarget.ShaderStorageBuffer, (nint)(newCap * entryBytes), IntPtr.Zero, BufferUsage.StaticDraw);
+            GL.BufferData(BufferTarget.ShaderStorageBuffer, (nint)(newCap * entryBytes), IntPtr.Zero, BufferUsage.DynamicDraw);
             fixed (GpuMaterialData* ptr = _cpuMaterials)
             {
                 GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, (nint)(_materialCount * entryBytes), (IntPtr)ptr);

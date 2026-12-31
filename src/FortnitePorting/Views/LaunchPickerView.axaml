@@ -1,0 +1,333 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:viewModels="clr-namespace:FortnitePorting.ViewModels"
+             xmlns:controls="clr-namespace:FortnitePorting.Controls"
+             xmlns:ext="clr-namespace:FortnitePorting.Extensions"
+             xmlns:installation="clr-namespace:FortnitePorting.Models.Installation"
+             xmlns:fortnitePorting="clr-namespace:FortnitePorting"
+             xmlns:versions="clr-namespace:CUE4Parse.UE4.Versions;assembly=CUE4Parse"
+             xmlns:views="clr-namespace:FortnitePorting.Views"
+             xmlns:material="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             mc:Ignorable="d" d:DesignWidth="1360" d:DesignHeight="820"
+             x:Class="FortnitePorting.Views.LaunchPickerView"
+             x:DataType="viewModels:LaunchPickerViewModel"
+             KeyDown="OnRootKeyDown">
+
+    <Grid RowDefinitions="35, *" Background="{DynamicResource WindowBackgroundBrush}">
+        <Grid Grid.Row="1" Margin="{ext:Space 4, 2, 4, 3}" MaxWidth="1120" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="{ext:Space 2}" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="{ext:Space 1.5}" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="{ext:Space 1.5}" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto, 16, *">
+                <Image Grid.Column="0"
+                       Source="{DynamicResource FPLogoBitmap}"
+                       Width="52" Height="52"
+                       RenderOptions.BitmapInterpolationMode="HighQuality"
+                       VerticalAlignment="Center" />
+
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="{ext:Space 0.25}">
+                    <TextBlock FontFamily="{StaticResource SFDisplayBold}" FontSize="28">
+                        <Run Text="Select Fortnite" Foreground="{DynamicResource FPTitleTextBrush}" />
+                        <Run Text="Installation" Foreground="{DynamicResource FPAccentBrush}" />
+                    </TextBlock>
+                    <TextBlock Text="Choose which game version and archive folder to load before initializing CUE4Parse and 3D assets."
+                               Classes="BodyTextBlockStyle TextFillColorSecondaryBrush" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Main Two-Pane Selector -->
+            <Grid Grid.Row="2" ColumnDefinitions="1.15*, 16, 1.35*">
+                <!-- Left Pane: Profile Cards -->
+                <controls:ContentCard Grid.Column="0" Padding="{ext:Space 1.5}">
+                    <Grid RowDefinitions="Auto, 8, *, 10, Auto">
+                        <Grid Grid.Row="0" ColumnDefinitions="*, Auto">
+                            <TextBlock Grid.Column="0"
+                                       Text="SAVED INSTALLATIONS"
+                                       Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1"
+                                       Text="Double-click to launch"
+                                       FontSize="12"
+                                       Classes="TextFillColorTertiaryBrush"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <ListBox Grid.Row="2"
+                                 ItemsSource="{Binding Profiles}"
+                                 SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="installation:InstallationProfile">
+                                    <Border Background="Transparent"
+                                            Padding="{ext:Space 0.75, 0.75}"
+                                            DoubleTapped="OnProfileDoubleTapped">
+                                        <Grid RowDefinitions="Auto, 4, Auto, 4, Auto" ColumnDefinitions="Auto, 10, *, Auto">
+                                            <material:MaterialIcon Grid.Row="0" Grid.Column="0"
+                                                                   Kind="CheckCircle"
+                                                                   Width="18" Height="18"
+                                                                   Foreground="{DynamicResource FPAccentBrush}"
+                                                                   IsVisible="{Binding IsSelected}"
+                                                                   VerticalAlignment="Center" />
+                                            <material:MaterialIcon Grid.Row="0" Grid.Column="0"
+                                                                   Kind="Folder"
+                                                                   Width="18" Height="18"
+                                                                   Classes="TextFillColorSecondaryBrush"
+                                                                   IsVisible="{Binding !IsSelected}"
+                                                                   VerticalAlignment="Center" />
+
+                                            <TextBlock Grid.Row="0" Grid.Column="2"
+                                                       Text="{Binding ProfileName}"
+                                                       FontFamily="{StaticResource SFTextSemiBold}"
+                                                       FontSize="15"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+
+                                            <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Border CornerRadius="6"
+                                                        Padding="8 2"
+                                                        Background="{DynamicResource FPLayer2}">
+                                                    <TextBlock Text="{Binding DetectedVersionLabel}"
+                                                               FontFamily="{StaticResource SFTextSemiBold}"
+                                                               FontSize="11"
+                                                               Classes="TextFillColorPrimaryBrush" />
+                                                </Border>
+                                                <Border CornerRadius="6"
+                                                        Padding="8 2"
+                                                        Background="#1F2E22"
+                                                        IsVisible="{Binding IsArchiveReady}">
+                                                    <TextBlock Text="{Binding StatusBadgeText}"
+                                                               FontFamily="{StaticResource SFTextSemiBold}"
+                                                               FontSize="11"
+                                                               Foreground="#7BE28F" />
+                                                </Border>
+                                                <Border CornerRadius="6"
+                                                        Padding="8 2"
+                                                        Background="#351C22"
+                                                        IsVisible="{Binding !IsArchiveReady}">
+                                                    <TextBlock Text="{Binding StatusBadgeText}"
+                                                               FontFamily="{StaticResource SFTextSemiBold}"
+                                                               FontSize="11"
+                                                               Foreground="#FF8C8C" />
+                                                </Border>
+                                            </StackPanel>
+
+                                            <TextBlock Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2"
+                                                       Text="{Binding ModeSummaryText}"
+                                                       FontSize="12"
+                                                       Classes="TextFillColorSecondaryBrush"
+                                                       TextTrimming="CharacterEllipsis" />
+
+                                            <TextBlock Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="2"
+                                                       Text="{Binding ArchiveDirectory}"
+                                                       FontSize="11"
+                                                       Classes="TextFillColorTertiaryBrush"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <Grid Grid.Row="4" ColumnDefinitions="*, 8, Auto, 8, Auto">
+                            <Button Grid.Column="0"
+                                    HorizontalAlignment="Stretch"
+                                    Command="{Binding AddGameFolderCommand}">
+                                <controls:IconText Text="Add Game Folder" Icon="Plus" />
+                            </Button>
+                            <Button Grid.Column="2"
+                                    ToolTip.Tip="Duplicate selected profile"
+                                    IsEnabled="{Binding HasSelectedProfile}"
+                                    Command="{Binding DuplicateSelectedCommand}">
+                                <material:MaterialIcon Kind="ContentCopy" Width="16" Height="16" />
+                            </Button>
+                            <Button Grid.Column="4"
+                                    ToolTip.Tip="Delete selected profile"
+                                    IsEnabled="{Binding CanDeleteSelected}"
+                                    Command="{Binding DeleteSelectedCommand}">
+                                <material:MaterialIcon Kind="Delete" Width="16" Height="16" />
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </controls:ContentCard>
+
+                <!-- Right Pane: Selected Profile Configuration -->
+                <controls:ContentCard Grid.Column="2" Padding="{ext:Space 2}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" IsVisible="{Binding HasSelectedProfile}">
+                        <StackPanel Spacing="{ext:Space 1.25}" DataContext="{Binding SelectedProfile}">
+                            <TextBlock Text="PROFILE CONFIGURATION"
+                                       Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush" />
+
+                            <Grid RowDefinitions="Auto, 4, Auto" ColumnDefinitions="*, 12, Auto">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Profile Name" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                <TextBox Grid.Row="2" Grid.Column="0" Text="{Binding ProfileName}" Watermark="e.g. Old Fortnite 43.12" />
+
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Version Mode" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                <ComboBox Grid.Row="2" Grid.Column="2" MinWidth="185"
+                                          ItemsSource="{ext:EnumToItemsSource {x:Type fortnitePorting:EFortniteVersion}}"
+                                          SelectedItem="{Binding FortniteVersion, Converter={StaticResource EnumToRecord}}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate DataType="ext:EnumRecord">
+                                            <controls:IconText Text="{Binding Description}" Icon="{Binding Icon}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </Grid>
+
+                            <StackPanel Spacing="4" IsVisible="{Binding ArchiveDirectoryEnabled}">
+                                <TextBlock Text="Game / Paks Folder (auto-resolves FortniteGame/Content/Paks)"
+                                           Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                <Grid ColumnDefinitions="*, 8, Auto">
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding ArchiveDirectory}"
+                                             Watermark="X:\Games\Fortnite\FortniteGame\Content\Paks" />
+                                    <Button Grid.Column="2"
+                                            ToolTip.Tip="Browse folder"
+                                            Command="{Binding $parent[views:LaunchPickerView].((viewModels:LaunchPickerViewModel)DataContext).BrowseSelectedFolderCommand}">
+                                        <material:MaterialIcon Kind="Folder" Width="18" Height="18" />
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+
+                            <Border CornerRadius="8"
+                                    Padding="{ext:Space 1.25, 0.75}"
+                                    Background="#1F1D2A">
+                                <Grid ColumnDefinitions="Auto, 10, *">
+                                    <material:MaterialIcon Grid.Column="0"
+                                                           Kind="InformationOutline"
+                                                           Width="18" Height="18"
+                                                           Classes="TextFillColorSecondaryBrush"
+                                                           VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding BuildSummaryText}"
+                                               TextWrapping="Wrap"
+                                               FontSize="12"
+                                               Classes="TextFillColorSecondaryBrush"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Custom Build Keys & Mappings Section -->
+                            <StackPanel Spacing="{ext:Space 1.25}" IsVisible="{Binding IsCustom}">
+                                <Separator />
+                                <TextBlock Text="CUSTOM / ARCHIVED VERSION KEYS &amp; MAPPINGS"
+                                           Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush" />
+
+                                <Grid RowDefinitions="Auto, 4, Auto" ColumnDefinitions="*, 12, Auto">
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Fetch Keys &amp; Mappings by Version" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                    <Grid Grid.Row="2" Grid.Column="0" ColumnDefinitions="*, 8, Auto">
+                                        <TextBox Grid.Column="0"
+                                                 Text="{Binding FetchVersion}"
+                                                 Watermark="e.g. 43.11" />
+                                        <Button Grid.Column="2"
+                                                Command="{Binding $parent[views:LaunchPickerView].((viewModels:LaunchPickerViewModel)DataContext).FetchKeysAndMappingsCommand}"
+                                                IsEnabled="{Binding CanFetchVersion}">
+                                            <controls:IconText Text="Fetch" Icon="Download" />
+                                        </Button>
+                                    </Grid>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="Unreal Version" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                    <ComboBox Grid.Row="2" Grid.Column="2" MinWidth="185"
+                                              ItemsSource="{ext:EnumToItemsSource {x:Type versions:EGame}}"
+                                              SelectedItem="{Binding UnrealVersion, Converter={StaticResource EnumToRecord}}" />
+                                </Grid>
+
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Main AES Key" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                    <TextBox Text="{Binding MainKey.KeyString}"
+                                             Watermark="0x0000000000000000000000000000000000000000000000000000000000000000" />
+                                </StackPanel>
+
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Mappings File (.usmap)" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush" />
+                                    <Grid ColumnDefinitions="Auto, 8, *, 8, Auto">
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding UseMappingsFile}" VerticalAlignment="Center" />
+                                        <TextBox Grid.Column="2"
+                                                 Text="{Binding MappingsFile, Mode=TwoWay}"
+                                                 IsEnabled="{Binding UseMappingsFile}"
+                                                 Watermark="Path to version .usmap file" />
+                                        <Button Grid.Column="4"
+                                                IsEnabled="{Binding UseMappingsFile}"
+                                                ToolTip.Tip="Browse .usmap file"
+                                                Command="{Binding $parent[views:LaunchPickerView].((viewModels:LaunchPickerViewModel)DataContext).BrowseSelectedMappingsCommand}">
+                                            <material:MaterialIcon Kind="Folder" Width="18" Height="18" />
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </controls:ContentCard>
+            </Grid>
+
+            <!-- Status / Feedback Banner -->
+            <Panel Grid.Row="4" IsVisible="{Binding HasStatusMessage}">
+                <Border CornerRadius="8"
+                        Padding="{ext:Space 1.5, 0.75}"
+                        Background="#1F2E22"
+                        IsVisible="{Binding !IsStatusError}">
+                    <TextBlock Text="{Binding StatusMessage}"
+                               TextWrapping="Wrap"
+                               FontSize="13"
+                               Foreground="#9AE8A9" />
+                </Border>
+                <Border CornerRadius="8"
+                        Padding="{ext:Space 1.5, 0.75}"
+                        Background="#351C22"
+                        IsVisible="{Binding IsStatusError}">
+                    <TextBlock Text="{Binding StatusMessage}"
+                               TextWrapping="Wrap"
+                               FontSize="13"
+                               Foreground="#FF9E9E" />
+                </Border>
+            </Panel>
+
+            <!-- Footer Actions -->
+            <Grid Grid.Row="6" ColumnDefinitions="Auto, 16, Auto, *, Auto, 10, Auto, 10, Auto">
+                <CheckBox Grid.Column="0"
+                          Content="Ask on startup before loading files"
+                          IsChecked="{Binding Installation.ShowProfilePickerOnStartup, Mode=TwoWay}"
+                          VerticalAlignment="Center" />
+
+                <Button Grid.Column="2"
+                        Classes="GhostButton"
+                        Command="{Binding OpenAppSettingsCommand}"
+                        VerticalAlignment="Center">
+                    <controls:IconText Text="Installation Settings" Icon="Cog" />
+                </Button>
+
+                <Button Grid.Column="4"
+                        Content="Cancel"
+                        IsVisible="{Binding CanCancel}"
+                        Command="{Binding CancelCommand}"
+                        MinWidth="100" />
+
+                <Button Grid.Column="6"
+                        Command="{Binding StartOfflineCommand}"
+                        ToolTip.Tip="Open the app without Fortnite game files to import .fpmap / .flobby / .fdat snapshots on demand"
+                        MinWidth="185">
+                    <controls:IconText Text="Start Offline" Icon="CloudOffOutline" />
+                </Button>
+
+                <Button Grid.Column="8"
+                        Classes="Purple"
+                        Command="{Binding LaunchSelectedCommand}"
+                        IsEnabled="{Binding CanLaunchSelected}"
+                        MinWidth="205">
+                    <controls:IconText Text="Load Selected Version" Icon="Play" />
+                </Button>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

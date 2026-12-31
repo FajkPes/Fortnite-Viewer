@@ -46,11 +46,11 @@ public partial class ConsoleViewModel : ViewModelBase
             .Select(CreateFilter);
         
         Info.LogList.Connect()
-            .ObserveOn(RxApp.MainThreadScheduler)
-            .Buffer(TimeSpan.FromMilliseconds(100)) // Batch changes instead of throttling
+            .Buffer(TimeSpan.FromMilliseconds(100), RxApp.TaskpoolScheduler) // Batch off UI thread first!
             .Where(x => x.Count > 0) // Skip empty batches
             .FlattenBufferResult()
             .Filter(filterObservable)
+            .ObserveOn(RxApp.MainThreadScheduler)
             .Bind(out var readOnlyLogs)
             .Subscribe(_ => AutoScrollIfNeeded()); 
 
@@ -65,8 +65,10 @@ public partial class ConsoleViewModel : ViewModelBase
 
     private void AutoScrollIfNeeded()
     {
-        TaskService.RunDispatcher(() =>
+        if (Scroll is null) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
+            if (Scroll is null) return;
             var distanceFromBottom = Scroll.Extent.Height - Scroll.Viewport.Height - Scroll.Offset.Y;
             if (distanceFromBottom <= AutoScrollThreshold)
                 Scroll.ScrollToEnd();

@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "fortnite_viewer_native"
-version = "0.1.0"
+version = "4.2.26"

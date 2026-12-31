@@ -1,0 +1,637 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:windowModels="clr-namespace:FortnitePorting.WindowModels"
+             xmlns:lobby="clr-namespace:FortnitePorting.Controls.Lobby"
+             xmlns:avalonia="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="FortnitePorting.Controls.LobbyUiOverlay"
+             x:DataType="windowModels:ModelPreviewWindowModel"
+             FontFamily="{StaticResource SFTextRegular}"
+             RenderOptions.TextRenderingMode="Antialias"
+             Focusable="True"
+             IsVisible="{Binding ShowLobbyUi}">
+
+  <UserControl.Styles>
+    <StyleInclude Source="avares://FortnitePorting/Controls/Lobby/LobbyTheme.axaml"/>
+  </UserControl.Styles>
+
+  <Grid Background="{x:Null}">
+    <!-- Edge-to-edge backdrop scrims outside LayoutTransformControl -->
+    <Border IsVisible="{Binding IsLockerTab}" IsHitTestVisible="False" CornerRadius="0">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+          <GradientStop Color="#FA022C7A" Offset="0.0"/>
+          <GradientStop Color="#EE0644AA" Offset="0.38"/>
+          <GradientStop Color="#B80954BE" Offset="0.50"/>
+          <GradientStop Color="#000A62C8" Offset="0.64"/>
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <Border IsVisible="{Binding IsContentPanelTab}" IsHitTestVisible="False" CornerRadius="0" Background="#BD041C48"/>
+
+    <Border Height="68" VerticalAlignment="Top" IsHitTestVisible="False" CornerRadius="0">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+          <GradientStop Color="#66021029" Offset="0.0"/>
+          <GradientStop Color="#00021029" Offset="1.0"/>
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
+    <!-- Single unified scalable 3-row shell (48 / * / 42) across all 7 tabs -->
+    <LayoutTransformControl x:Name="UiScaleHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+      <Grid RowDefinitions="48, *, 42" Margin="24,10,24,12">
+
+        <!-- ROW 0: Shared Top Navigation -->
+        <lobby:LobbyTopNav Grid.Row="0"/>
+
+        <!-- ROW 1: Tab Pages & Shared Global Modals -->
+        <Grid Grid.Row="1" Margin="0,12,0,12">
+
+          <!-- 1. PLAY -->
+          <Grid IsVisible="{Binding IsPlayTab}">
+            <Border HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Width="236" Height="132" CornerRadius="12" ClipToBounds="True" Background="#CC072042">
+              <Grid>
+                <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand"
+                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                        Command="{Binding SetLobbyTabCommand}" CommandParameter="SEASON" ToolTip.Tip="Open Season Showcase">
+                  <Image Source="{Binding PromoBitmap}" Stretch="UniformToFill"/>
+                </Button>
+                <Border VerticalAlignment="Bottom" Padding="10,18,8,8" IsHitTestVisible="False">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                      <GradientStop Color="#00000000" Offset="0.0"/>
+                      <GradientStop Color="#DF031124" Offset="1.0"/>
+                    </LinearGradientBrush>
+                  </Border.Background>
+                  <StackPanel Spacing="2" Margin="0,0,58,0">
+                    <TextBlock Text="{Binding PromoTitle}" FontSize="11.5" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,8,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding PromoCounter}" FontSize="9.5" Foreground="#C4E4FF"/>
+                  </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,8">
+                  <Button Command="{Binding PrevPromoCommand}" Padding="4,2" CornerRadius="4" Background="#48FFFFFF" BorderThickness="0" Cursor="Hand" ToolTip.Tip="Previous">
+                    <avalonia:MaterialIcon Kind="ChevronLeft" Width="13" Height="13" Foreground="White"/>
+                  </Button>
+                  <Button Command="{Binding NextPromoCommand}" Padding="4,2" CornerRadius="4" Background="#48FFFFFF" BorderThickness="0" Cursor="Hand" ToolTip.Tip="Next">
+                    <avalonia:MaterialIcon Kind="ChevronRight" Width="13" Height="13" Foreground="White"/>
+                  </Button>
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <Border HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Background="#72061E46" CornerRadius="8" Padding="10,5">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock Text="LVL 0" FontSize="11" FontFamily="{StaticResource SFDisplayBold}" Foreground="#F0F8FF" VerticalAlignment="Center"/>
+                <Border Width="1" Height="11" Background="#45FFFFFF" VerticalAlignment="Center"/>
+                <TextBlock Text="PB 1" FontSize="11" FontFamily="{StaticResource SFDisplayBold}" Foreground="#B4D8FF" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+
+            <Border HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                    Width="220" CornerRadius="12" Background="#CC063262" Padding="14">
+              <StackPanel Spacing="9">
+                <TextBlock Text="BATTLE&#x0a;ROYALE" FontSize="28" LineHeight="26" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0" Margin="2,0,0,2"/>
+
+                <Button HorizontalAlignment="Stretch" Command="{Binding CycleGameModeCommand}"
+                        Background="#DAA9D2F7" CornerRadius="6" Padding="10,8" BorderThickness="0" Cursor="Hand">
+                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                    <avalonia:MaterialIcon Kind="Tune" Width="14" Height="14" Foreground="#0B1F3A"/>
+                    <TextBlock Text="{Binding SelectedGameMode}" FontFamily="{StaticResource SFDisplayBold}" FontSize="12" Foreground="#0B1F3A"/>
+                  </StackPanel>
+                </Button>
+
+                <Button HorizontalAlignment="Stretch" Command="{Binding OpenEquipSpriteCommand}"
+                        Background="#F2F8FF" CornerRadius="6" Padding="10,8" BorderThickness="0" Cursor="Hand">
+                  <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                    <avalonia:MaterialIcon Kind="Paw" Width="14" Height="14" Foreground="#131926"/>
+                    <TextBlock Text="Equip A Sprite" FontFamily="{StaticResource SFDisplayBold}" FontSize="12" Foreground="#131926"/>
+                  </StackPanel>
+                </Button>
+
+                <Button HorizontalAlignment="Stretch" Command="{Binding ToggleReadyCommand}"
+                        Background="#FFFFE600" CornerRadius="6" Padding="14,11,18,11" BorderThickness="0" Cursor="Hand">
+                  <StackPanel Spacing="0" HorizontalAlignment="Center">
+                    <TextBlock Text="{Binding PlayButtonText}" FontSize="20" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="#081426" Padding="0,0,12,0" HorizontalAlignment="Center"/>
+                    <TextBlock Text="{Binding PlayButtonSubtext}" FontSize="8.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#382E00" HorizontalAlignment="Center" IsVisible="{Binding IsReadyQueued}"/>
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <!-- 2. LOCKER -->
+          <Grid IsVisible="{Binding IsLockerTab}" ColumnDefinitions="44, 382, *" ColumnSpacing="18">
+            <StackPanel Grid.Column="0" Spacing="10" VerticalAlignment="Top">
+              <Border Background="#7A032158" CornerRadius="12" Padding="5,7">
+                <StackPanel Spacing="6">
+                  <Button Classes.fnRailActive="{Binding IsCharRail}" Classes.fnRail="{Binding !IsCharRail}"
+                          ToolTip.Tip="Character &amp; Outfit" Command="{Binding SetLockerCategoryCommand}" CommandParameter="CHARACTER">
+                    <avalonia:MaterialIcon Kind="AccountCircle" Width="19" Height="19"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsEmotesRail}" Classes.fnRail="{Binding !IsEmotesRail}"
+                          ToolTip.Tip="Emotes Wheel Editor" Command="{Binding SetLockerCategoryCommand}" CommandParameter="EMOTES">
+                    <avalonia:MaterialIcon Kind="HumanHandsup" Width="19" Height="19"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsSidekickRail}" Classes.fnRail="{Binding !IsSidekickRail}"
+                          ToolTip.Tip="Sidekick Companion" Command="{Binding SetLockerCategoryCommand}" CommandParameter="SIDEKICKS">
+                    <avalonia:MaterialIcon Kind="Paw" Width="19" Height="19"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsKicksRail}" Classes.fnRail="{Binding !IsKicksRail}"
+                          ToolTip.Tip="Kicks" Command="{Binding SetLockerCategoryCommand}" CommandParameter="KICKS">
+                    <avalonia:MaterialIcon Kind="ShoeSneaker" Width="18" Height="18"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsWrapsRail}" Classes.fnRail="{Binding !IsWrapsRail}"
+                          ToolTip.Tip="Wraps" Command="{Binding SetLockerCategoryCommand}" CommandParameter="WRAPS">
+                    <avalonia:MaterialIcon Kind="Palette" Width="18" Height="18"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsInstrumentsRail}" Classes.fnRail="{Binding !IsInstrumentsRail}"
+                          ToolTip.Tip="Instruments &amp; Jam Tracks" Command="{Binding SetLockerCategoryCommand}" CommandParameter="INSTRUMENTS">
+                    <avalonia:MaterialIcon Kind="GuitarElectric" Width="20" Height="20"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsBackgroundsRail}" Classes.fnRail="{Binding !IsBackgroundsRail}"
+                          ToolTip.Tip="Lobby Backgrounds" Command="{Binding SetLockerCategoryCommand}" CommandParameter="BACKGROUNDS">
+                    <avalonia:MaterialIcon Kind="ImageMultiple" Width="18" Height="18"/>
+                  </Button>
+                  <Button Classes.fnRailActive="{Binding IsVehiclesRail}" Classes.fnRail="{Binding !IsVehiclesRail}"
+                          ToolTip.Tip="Vehicles (Sports Car)" Command="{Binding SetLockerCategoryCommand}" CommandParameter="VEHICLES">
+                    <avalonia:MaterialIcon Kind="Car" Width="18" Height="18"/>
+                  </Button>
+                </StackPanel>
+              </Border>
+              <Border Background="#6A0B3170" CornerRadius="10" Padding="5">
+                <Button Classes.fnRailActive="{Binding IsLoadoutsRail}" Classes.fnRail="{Binding !IsLoadoutsRail}"
+                        ToolTip.Tip="Saved Loadouts" Command="{Binding SetLockerCategoryCommand}" CommandParameter="LOADOUTS">
+                  <avalonia:MaterialIcon Kind="ContentSaveAll" Width="18" Height="18"/>
+                </Button>
+              </Border>
+            </StackPanel>
+
+            <Grid Grid.Column="1">
+              <!-- Shared Left-Column Cosmetic Picker (41397) & Visual Style Picker — keeps live 3D character visible on right! -->
+              <lobby:LobbyCosmeticPicker HorizontalAlignment="Left" VerticalAlignment="Top"
+                                         IsVisible="{Binding IsLockerPickerOpen}"/>
+              <lobby:LobbyStylePicker HorizontalAlignment="Left" VerticalAlignment="Top"
+                                      IsVisible="{Binding IsStylePickerOpen}"/>
+              <Grid>
+                <Grid.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="!IsLockerPickerOpen"/>
+                    <Binding Path="!IsStylePickerOpen"/>
+                  </MultiBinding>
+                </Grid.IsVisible>
+              <!-- 2A. CHARACTER -->
+              <StackPanel Spacing="10" IsVisible="{Binding IsCharRail}">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="My Locker Loadout" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock Text="CHARACTER" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                    <Button Classes="fnChip" Content="STYLES" IsVisible="{Binding HasMultipleOutfitStyles}" VerticalAlignment="Center"
+                            Command="{Binding OpenStylePickerCommand}" CommandParameter="outfit" ToolTip.Tip="Pick Outfit Visual Styles"/>
+                    <Button Classes="fnPill" Height="26" Padding="10,0" CornerRadius="8" Content="•••" VerticalAlignment="Center"
+                            Command="{Binding SetLockerCategoryCommand}" CommandParameter="LOADOUTS" ToolTip.Tip="Saved Loadouts"/>
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- 4x2 grid matching Fortnite (41396) with corner '+' style badges -->
+                <Grid ColumnDefinitions="80,80,80,80" RowDefinitions="80,80" ColumnSpacing="8" RowSpacing="8">
+                  <Grid Grid.Row="0" Grid.Column="0">
+                    <Button Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Outfit" ToolTip.Tip="{Binding ActiveOutfitName}">
+                      <Image Source="{Binding OutfitIconBitmap}" Stretch="UniformToFill" IsVisible="{Binding OutfitIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                    </Button>
+                    <Button Classes="fnTileBadge" IsVisible="{Binding HasMultipleOutfitStyles}" Command="{Binding OpenStylePickerCommand}" CommandParameter="outfit" ToolTip.Tip="Edit Outfit Styles">
+                      <avalonia:MaterialIcon Kind="Plus" Width="12" Height="12" Foreground="#081629"/>
+                    </Button>
+                  </Grid>
+                  <Grid Grid.Row="0" Grid.Column="1">
+                    <Button Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Backpack" ToolTip.Tip="{Binding ActiveBackBlingLabel}">
+                      <Image Source="{Binding BackBlingIconBitmap}" Stretch="Uniform" Margin="12" IsVisible="{Binding BackBlingIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                    </Button>
+                    <Button Classes="fnTileBadge" IsVisible="{Binding HasMultipleBackBlingStyles}" Command="{Binding OpenStylePickerCommand}" CommandParameter="backbling" ToolTip.Tip="Edit Back Bling Styles">
+                      <avalonia:MaterialIcon Kind="Plus" Width="12" Height="12" Foreground="#081629"/>
+                    </Button>
+                  </Grid>
+                  <Grid Grid.Row="0" Grid.Column="2">
+                    <Button Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Pickaxe" ToolTip.Tip="{Binding ActivePickaxeLabel}">
+                      <Image Source="{Binding PickaxeIconBitmap}" Stretch="Uniform" Margin="12" IsVisible="{Binding PickaxeIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                    </Button>
+                    <Button Classes="fnTileBadge" IsVisible="{Binding HasMultiplePickaxeStyles}" Command="{Binding OpenStylePickerCommand}" CommandParameter="pickaxe" ToolTip.Tip="Edit Pickaxe Styles">
+                      <avalonia:MaterialIcon Kind="Plus" Width="12" Height="12" Foreground="#081629"/>
+                    </Button>
+                  </Grid>
+                  <Button Grid.Row="0" Grid.Column="3" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Glider" ToolTip.Tip="{Binding ActiveGliderLabel}">
+                    <Image Source="{Binding GliderIconBitmap}" Stretch="Uniform" Margin="12" IsVisible="{Binding GliderIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </Button>
+                  <Button Grid.Row="1" Grid.Column="0" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Kicks" ToolTip.Tip="{Binding ActiveKicksLabel}">
+                    <Image Source="{Binding KicksIconBitmap}" Stretch="Uniform" Margin="12" IsVisible="{Binding KicksIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </Button>
+                  <Button Grid.Row="1" Grid.Column="1" Classes="fnTile" IsEnabled="False" Opacity="0.55" ToolTip.Tip="Contrail (coming soon)">
+                    <Image Source="{Binding TrailIconBitmap}" Stretch="Uniform" Margin="12" IsVisible="{Binding TrailIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </Button>
+                  <Button Grid.Row="1" Grid.Column="2" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Aura" ToolTip.Tip="{Binding ActiveAuraLabel}">
+                    <Image Source="{Binding AuraIconBitmap}" Stretch="Uniform" Margin="12" IsVisible="{Binding AuraIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </Button>
+                </Grid>
+
+                <!-- Unified miniature Emote Wheel preview -->
+                <StackPanel Spacing="6" Margin="0,8,0,0" Opacity="0.72">
+                  <DockPanel Width="344" HorizontalAlignment="Left">
+                    <Button DockPanel.Dock="Right" Classes="fnChip" Content="EDIT WHEEL" Command="{Binding SetLockerCategoryCommand}" CommandParameter="EMOTES"/>
+                    <TextBlock Text="EMOTES" FontSize="20" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="#B4D6FF" Padding="0,0,10,0" VerticalAlignment="Center"/>
+                  </DockPanel>
+                  <Button Padding="0" Background="Transparent" BorderThickness="0" HorizontalAlignment="Left" Cursor="Hand"
+                          Command="{Binding SetLockerCategoryCommand}" CommandParameter="EMOTES" ToolTip.Tip="Open Emote Wheel Editor">
+                    <Viewbox Width="188" Height="188">
+                      <lobby:LobbyEmoteWheel IsInteractive="False" ShowOuterLabels="False" ShowCenterNumber="False"/>
+                    </Viewbox>
+                  </Button>
+                </StackPanel>
+              </StackPanel>
+
+              <!-- 2B. EMOTES WHEEL EDITOR (reuses exact same LobbyEmoteWheel component!) -->
+              <StackPanel IsVisible="{Binding IsEmotesRail}" Spacing="10" VerticalAlignment="Top">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="My Locker Loadout" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <DockPanel Width="344" HorizontalAlignment="Left">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="fnChip" Content="PICK" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Emote" ToolTip.Tip="Assign emote or pose to selected slot"/>
+                      <Button Classes="fnChip" Content="CLEAR" Command="{Binding ClearSelectedEmoteSlotCommand}" ToolTip.Tip="Clear selected wheel slot"/>
+                    </StackPanel>
+                    <TextBlock Text="EMOTES" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                  </DockPanel>
+                </StackPanel>
+
+                <lobby:LobbyEmoteWheel HorizontalAlignment="Left" Margin="20,4,0,0"
+                                       IsInteractive="True" ShowOuterLabels="False" ShowCenterNumber="True"/>
+
+                <StackPanel Spacing="6" Margin="0,12,0,0" Opacity="0.62">
+                  <TextBlock Text="SIDEKICKS" FontSize="20" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="#B4D6FF" Padding="0,0,10,0"/>
+                  <Button Width="72" Height="72" Classes="fnTile" Command="{Binding SetLockerCategoryCommand}" CommandParameter="SIDEKICKS" ToolTip.Tip="{Binding ActiveSidekickName}">
+                    <Image Source="{Binding SidekickIconBitmap}" Stretch="UniformToFill" IsVisible="{Binding SidekickIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </Button>
+                </StackPanel>
+              </StackPanel>
+
+              <!-- 2C. SIDEKICKS -->
+              <StackPanel Spacing="12" IsVisible="{Binding IsSidekickRail}">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="Active Companion" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <TextBlock Text="SIDEKICKS" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                </StackPanel>
+                <Border CornerRadius="12" Background="#900A2D66" Padding="16">
+                  <StackPanel Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="14">
+                      <Border Width="92" Height="92" CornerRadius="10" ClipToBounds="True" Background="#605D95E0">
+                        <Image Source="{Binding SidekickIconBitmap}" Stretch="UniformToFill"/>
+                      </Border>
+                      <StackPanel VerticalAlignment="Center" Spacing="4">
+                        <TextBlock Text="{Binding ActiveSidekickName}" FontSize="22" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,8,0" MaxWidth="195" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding ActiveSidekickStyle, StringFormat='Style: {0}'}" FontSize="11" Foreground="#C8E4FF"/>
+                        <TextBlock Text="{Binding ActiveSidekickId}" FontSize="9" Foreground="#7EA8DE" TextTrimming="CharacterEllipsis" MaxWidth="195"/>
+                      </StackPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Classes="fnPill" Content="BROWSE SIDEKICKS" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Sidekick"/>
+                      <Button Classes="fnChip" Content="STYLES" IsVisible="{Binding HasMultipleSidekickStyles}" Command="{Binding OpenStylePickerCommand}" CommandParameter="sidekick"/>
+                      <Button Classes="fnChip" Content="CYCLE" IsVisible="{Binding HasMultipleSidekickStyles}" Command="{Binding CycleSidekickStyleCommand}"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+
+              <!-- 2D. KICKS -->
+              <StackPanel Spacing="12" IsVisible="{Binding IsKicksRail}">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="Footwear Slot" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <TextBlock Text="KICKS" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                </StackPanel>
+                <Border CornerRadius="12" Background="#900A2D66" Padding="16">
+                  <StackPanel Orientation="Horizontal" Spacing="14">
+                    <Border Width="82" Height="82" CornerRadius="10" Background="#605D95E0" ClipToBounds="True">
+                      <Image Source="{Binding KicksIconBitmap}" Stretch="Uniform" Margin="10"/>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center" Spacing="6">
+                      <TextBlock Text="{Binding ActiveKicksLabel}" FontSize="16" FontFamily="{StaticResource SFDisplayBold}" Foreground="White" MaxWidth="195" TextTrimming="CharacterEllipsis"/>
+                      <Button Classes="fnPill" Content="BROWSE KICKS" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Kicks"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+
+              <!-- 2D2. WRAPS -->
+              <StackPanel Spacing="12" IsVisible="{Binding IsWrapsRail}">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="Weapon &amp; Vehicle Finish" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <TextBlock Text="WRAPS" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                </StackPanel>
+                <Border CornerRadius="12" Background="#900A2D66" Padding="16">
+                  <StackPanel Orientation="Horizontal" Spacing="14">
+                    <Border Width="82" Height="82" CornerRadius="10" Background="#605D95E0" ClipToBounds="True">
+                      <Panel>
+                        <Image Source="{Binding WrapIconBitmap}" Stretch="UniformToFill" IsVisible="{Binding WrapIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                        <avalonia:MaterialIcon Kind="Palette" Width="32" Height="32" Foreground="#DCEEFF" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               IsVisible="{Binding WrapIconBitmap, Converter={x:Static ObjectConverters.IsNull}}"/>
+                      </Panel>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center" Spacing="6">
+                      <TextBlock Text="{Binding ActiveWrapLabel}" FontSize="16" FontFamily="{StaticResource SFDisplayBold}" Foreground="White" MaxWidth="195" TextTrimming="CharacterEllipsis"/>
+                      <Button Classes="fnPill" Content="BROWSE WRAPS" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Wrap"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+
+              <!-- 2D3. INSTRUMENTS & JAM TRACKS -->
+              <StackPanel Spacing="12" IsVisible="{Binding IsInstrumentsRail}">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="Festival Loadout" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <TextBlock Text="INSTRUMENTS" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                </StackPanel>
+                <Border CornerRadius="12" Background="#900A2D66" Padding="16">
+                  <StackPanel Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="14">
+                      <Border Width="82" Height="82" CornerRadius="10" Background="#605D95E0" ClipToBounds="True">
+                        <Panel>
+                          <Image Source="{Binding InstrumentIconBitmap}" Stretch="Uniform" Margin="8" IsVisible="{Binding InstrumentIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                          <avalonia:MaterialIcon Kind="GuitarElectric" Width="32" Height="32" Foreground="#DCEEFF" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                 IsVisible="{Binding InstrumentIconBitmap, Converter={x:Static ObjectConverters.IsNull}}"/>
+                        </Panel>
+                      </Border>
+                      <StackPanel VerticalAlignment="Center" Spacing="4">
+                        <TextBlock Text="{Binding ActiveInstrumentLabel}" FontSize="16" FontFamily="{StaticResource SFDisplayBold}" Foreground="White" MaxWidth="195" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding LockerJamTrackDisplay}" FontSize="11" Foreground="#B8D8FF" MaxWidth="195" TextTrimming="CharacterEllipsis"/>
+                      </StackPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Classes="fnPill" Content="INSTRUMENTS" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Instrument"/>
+                      <Button Classes="fnChip" Content="JAM TRACKS" Command="{Binding OpenLockerPickerCommand}" CommandParameter="JamTrack"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+
+              <!-- 2E. BACKGROUNDS (CMS 4K + 1,176 Real Loading Screens) -->
+              <DockPanel IsVisible="{Binding IsBackgroundsRail}">
+                <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,10">
+                  <TextBlock Text="Lobby Backdrop Archive" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Classes="fnChip" Content="SCREENS" Command="{Binding OpenLockerPickerCommand}" CommandParameter="LoadingScreen" ToolTip.Tip="Browse 1,176 real Fortnite loading screens"/>
+                      <Button Classes="fnChip" Content="DEFAULT" Command="{Binding ResetLobbyBackgroundCommand}" ToolTip.Tip="Restore scene default backplate"/>
+                    </StackPanel>
+                    <TextBlock Text="BACKGROUNDS" FontSize="24" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding ShowcaseCards}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="windowModels:LobbyShowcaseCard">
+                        <Button Width="172" Margin="0,0,8,8" Padding="0" CornerRadius="8" Background="#900A2B60" BorderThickness="0" ClipToBounds="True" Cursor="Hand"
+                                Command="{Binding $parent[UserControl].((windowModels:ModelPreviewWindowModel)DataContext).ApplyLobbyBackgroundCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel>
+                            <Image Source="{Binding Image}" Height="92" Stretch="UniformToFill"/>
+                            <TextBlock Text="{Binding Title}" FontSize="10" FontFamily="{StaticResource SFDisplayBold}" Foreground="White" Margin="7,5" TextTrimming="CharacterEllipsis"/>
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+
+              <!-- 2F. VEHICLES (Sports Car 5-slot layout matching Fortnite 41405) -->
+              <StackPanel Spacing="12" IsVisible="{Binding IsVehiclesRail}">
+                <StackPanel Spacing="1">
+                  <TextBlock Text="My Locker Loadout" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <TextBlock Text="SPORTS CAR" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="80,80,80,80" RowDefinitions="80,80" ColumnSpacing="8" RowSpacing="8">
+                  <Button Grid.Row="0" Grid.Column="0" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Car" ToolTip.Tip="{Binding ActiveCarBodyLabel}">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="3">
+                      <avalonia:MaterialIcon Kind="CarSports" Width="26" Height="26" Foreground="#F4FAFF"/>
+                      <TextBlock Text="BODY" FontSize="8.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#E8F4FF" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Grid.Row="0" Grid.Column="1" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Car" ToolTip.Tip="Decal">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="3">
+                      <avalonia:MaterialIcon Kind="Brush" Width="24" Height="24" Foreground="#DCEEFF"/>
+                      <TextBlock Text="DECAL" FontSize="8.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#DCEEFF" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Grid.Row="0" Grid.Column="2" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Car" ToolTip.Tip="Wheels">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="3">
+                      <avalonia:MaterialIcon Kind="Tire" Width="24" Height="24" Foreground="#DCEEFF"/>
+                      <TextBlock Text="WHEELS" FontSize="8.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#DCEEFF" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Grid.Row="0" Grid.Column="3" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Car" ToolTip.Tip="Trail">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="3">
+                      <avalonia:MaterialIcon Kind="BlurLinear" Width="24" Height="24" Foreground="#DCEEFF"/>
+                      <TextBlock Text="TRAIL" FontSize="8.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#DCEEFF" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Grid.Row="1" Grid.Column="0" Classes="fnTile" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Car" ToolTip.Tip="Boost">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="3">
+                      <avalonia:MaterialIcon Kind="Flash" Width="24" Height="24" Foreground="#DCEEFF"/>
+                      <TextBlock Text="BOOST" FontSize="8.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#DCEEFF" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                </Grid>
+                <Button Classes="fnPill" Content="BROWSE VEHICLES" HorizontalAlignment="Left" Command="{Binding OpenLockerPickerCommand}" CommandParameter="Car"/>
+              </StackPanel>
+
+              <!-- 2G. LOADOUTS -->
+              <DockPanel IsVisible="{Binding IsLoadoutsRail}">
+                <StackPanel DockPanel.Dock="Top" Spacing="1" Margin="0,0,0,10">
+                  <TextBlock Text="Local Presets" FontSize="12" FontFamily="{StaticResource SFTextSemiBold}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,6,0"/>
+                  <TextBlock Text="LOADOUTS" FontSize="28" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+                </StackPanel>
+                <Button DockPanel.Dock="Bottom" Classes="fnPill" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,0,0"
+                        Content="SAVE CURRENT LOADOUT" Command="{Binding SaveLoadoutCommand}"/>
+                <ScrollViewer>
+                  <ItemsControl ItemsSource="{Binding SavedLoadouts}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="windowModels:SavedLobbyLoadout">
+                        <DockPanel Margin="0,2">
+                          <Button DockPanel.Dock="Right" Content="X" Margin="4,0,0,0" Padding="8,4" CornerRadius="6" Background="#48FF5C5C" Foreground="White" BorderThickness="0" Cursor="Hand"
+                                  Command="{Binding $parent[UserControl].((windowModels:ModelPreviewWindowModel)DataContext).DeleteSavedLoadoutCommand}"
+                                  CommandParameter="{Binding}" ToolTip.Tip="Delete Loadout"/>
+                          <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                  CornerRadius="6" Background="#405F9EE8" BorderThickness="0" Cursor="Hand"
+                                  Command="{Binding $parent[UserControl].((windowModels:ModelPreviewWindowModel)DataContext).LoadSavedLoadoutCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel>
+                              <TextBlock Text="{Binding Name}" FontSize="12" FontFamily="{StaticResource SFDisplayBold}" Foreground="White"/>
+                              <TextBlock Text="{Binding SavedAtUtc}" FontSize="9.5" Foreground="#B8D6FF"/>
+                            </StackPanel>
+                          </Button>
+                        </DockPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
+              </Grid>
+            </Grid>
+
+            <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Spacing="-1" MaxWidth="340">
+              <TextBlock Text="{Binding LockerRightHeader}" FontSize="11" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="#D4ECFF" Padding="0,0,8,0" HorizontalAlignment="Right"/>
+              <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Right" MaxWidth="330">
+                <TextBlock Text="{Binding LockerRightTitle}" FontSize="30" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0"/>
+              </Viewbox>
+              <TextBlock Text="{Binding LockerRightFooter}" FontSize="12" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="#EAF4FF" Padding="0,0,8,0" HorizontalAlignment="Right"/>
+            </StackPanel>
+          </Grid>
+
+          <!-- 3-7. Minimal Empty Tabs -->
+          <Border IsVisible="{Binding IsSeasonTab}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="36,28" CornerRadius="14" Background="#80061F4B">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+              <avalonia:MaterialIcon Kind="Snowflake" Width="32" Height="32" Foreground="#88B8EE" HorizontalAlignment="Center"/>
+              <TextBlock Text="SEASON" FontSize="24" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,12,0" HorizontalAlignment="Center"/>
+              <TextBlock Text="Currently nothing here." FontSize="13" Foreground="#B8D8FF" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+          <Border IsVisible="{Binding IsShopTab}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="36,28" CornerRadius="14" Background="#80061F4B">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+              <avalonia:MaterialIcon Kind="StorefrontOutline" Width="32" Height="32" Foreground="#88B8EE" HorizontalAlignment="Center"/>
+              <TextBlock Text="SHOP" FontSize="24" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0" HorizontalAlignment="Center"/>
+              <TextBlock Text="Currently nothing here." FontSize="13" Foreground="#B8D8FF" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+          <Border IsVisible="{Binding IsPassesTab}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="36,28" CornerRadius="14" Background="#80061F4B">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+              <avalonia:MaterialIcon Kind="TicketOutline" Width="32" Height="32" Foreground="#88B8EE" HorizontalAlignment="Center"/>
+              <TextBlock Text="PASSES" FontSize="24" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0" HorizontalAlignment="Center"/>
+              <TextBlock Text="Currently nothing here." FontSize="13" Foreground="#B8D8FF" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+          <Border IsVisible="{Binding IsCrewTab}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="36,28" CornerRadius="14" Background="#80061F4B">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+              <avalonia:MaterialIcon Kind="StarOutline" Width="32" Height="32" Foreground="#88B8EE" HorizontalAlignment="Center"/>
+              <TextBlock Text="CREW" FontSize="24" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0" HorizontalAlignment="Center"/>
+              <TextBlock Text="Currently nothing here." FontSize="13" Foreground="#B8D8FF" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+          <Border IsVisible="{Binding IsQuestsTab}" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="36,28" CornerRadius="14" Background="#80061F4B">
+            <StackPanel Spacing="8" HorizontalAlignment="Center">
+              <avalonia:MaterialIcon Kind="ClipboardTextOutline" Width="32" Height="32" Foreground="#88B8EE" HorizontalAlignment="Center"/>
+              <TextBlock Text="QUESTS" FontSize="24" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,10,0" HorizontalAlignment="Center"/>
+              <TextBlock Text="Currently nothing here." FontSize="13" Foreground="#B8D8FF" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+
+          <!-- Saved Loadouts Drawer -->
+          <Border IsVisible="{Binding IsLoadoutsDrawerOpen}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  Width="340" MaxHeight="400" CornerRadius="12" Background="#F5061F4B" Padding="14">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" Content="X" Command="{Binding ToggleLoadoutsDrawerCommand}" Padding="7,3" CornerRadius="6" Background="#2EFFFFFF" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                <TextBlock Text="SAVED LOADOUTS" FontSize="20" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="#FFE600" Padding="0,0,10,0" VerticalAlignment="Center"/>
+              </DockPanel>
+              <Button DockPanel.Dock="Bottom" Classes="fnPill" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,0,0"
+                      Content="SAVE CURRENT LOADOUT" Command="{Binding SaveLoadoutCommand}"/>
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding SavedLoadouts}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="windowModels:SavedLobbyLoadout">
+                      <DockPanel Margin="0,2">
+                        <Button DockPanel.Dock="Right" Content="X" Margin="4,0,0,0" Padding="8,4" CornerRadius="6" Background="#48FF5C5C" Foreground="White" BorderThickness="0" Cursor="Hand"
+                                Command="{Binding $parent[UserControl].((windowModels:ModelPreviewWindowModel)DataContext).DeleteSavedLoadoutCommand}"
+                                CommandParameter="{Binding}" ToolTip.Tip="Delete Loadout"/>
+                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                                CornerRadius="6" Background="#385F9EE8" BorderThickness="0" Cursor="Hand"
+                                Command="{Binding $parent[UserControl].((windowModels:ModelPreviewWindowModel)DataContext).LoadSavedLoadoutCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel>
+                            <TextBlock Text="{Binding Name}" FontSize="12" FontFamily="{StaticResource SFDisplayBold}" Foreground="White"/>
+                            <TextBlock Text="{Binding SavedAtUtc}" FontSize="9.5" Foreground="#B8D6FF"/>
+                          </StackPanel>
+                        </Button>
+                      </DockPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+
+          <!-- Chat Drawer -->
+          <Border IsVisible="{Binding IsChatOpen}" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                  Width="300" Height="186" CornerRadius="12" Background="#F0061C40" Padding="10">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                <Button DockPanel.Dock="Right" Content="Send" Classes="fnPill" Height="28" Margin="6,0,0,0" Padding="10,0" Command="{Binding SendChatCommand}"/>
+                <TextBox Text="{Binding ChatInput}" Watermark="Note..." FontSize="11.5"/>
+              </DockPanel>
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding ChatMessages}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding}" FontSize="11" Foreground="#DCEBFF" TextWrapping="Wrap" Margin="0,2"/>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+        </Grid>
+
+        <!-- ROW 2: Shared Bottom Bar -->
+        <lobby:LobbyBottomBar Grid.Row="2"/>
+
+      </Grid>
+    </LayoutTransformControl>
+
+    <!-- FULL-SCREEN UNIFIED LIVE B EMOTE WHEEL OVERLAY (above Row 0/1/2 so PLAY card & nav dim cleanly, matching Fortnite 41414!) -->
+    <Grid IsVisible="{Binding IsEmoteWheelOpen}" Background="#BF03122C">
+      <LayoutTransformControl HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              LayoutTransform="{Binding #UiScaleHost.LayoutTransform}">
+        <Grid Margin="24,18,24,18">
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+            <Border HorizontalAlignment="Center" Background="#C8072048" CornerRadius="9" Padding="4">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button Command="{Binding SetEmoteWheelModeCommand}" CommandParameter="EMOTES"
+                        Classes.fnNavActive="{Binding IsWheelEmotesMode}" Classes.fnNav="{Binding !IsWheelEmotesMode}">
+                  <TextBlock Text="EMOTES"/>
+                </Button>
+                <Button Command="{Binding SetEmoteWheelModeCommand}" CommandParameter="JAM"
+                        Classes.fnNavActive="{Binding IsWheelJamMode}" Classes.fnNav="{Binding !IsWheelJamMode}">
+                  <TextBlock Text="JAM TRACKS"/>
+                </Button>
+              </StackPanel>
+            </Border>
+            <TextBlock Text="LOCKER SLOTS (1-8)" FontSize="10.5" FontFamily="{StaticResource SFDisplayBold}"
+                       Foreground="#C8E4FF" HorizontalAlignment="Center"/>
+
+            <Viewbox Stretch="Uniform" StretchDirection="DownOnly" MaxWidth="560" MaxHeight="360">
+              <lobby:LobbyEmoteWheel Margin="138,34,138,34"
+                                     IsInteractive="True" ShowOuterLabels="True"
+                                     ShowCenterNumber="True" UseDarkTheme="True"/>
+            </Viewbox>
+
+            <Button HorizontalAlignment="Center" Classes="fnChip" Command="{Binding OpenEmoteCollectionFromWheelCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Border Background="#F2FFFFFF" CornerRadius="3" Padding="4,1">
+                  <TextBlock Text="R" FontSize="9.5" FontFamily="{StaticResource SFDisplayBlack}" Foreground="#081629"/>
+                </Border>
+                <TextBlock Text="{Binding EmoteCollectionButtonText}" FontSize="11" FontFamily="{StaticResource SFDisplayBold}" Foreground="White"/>
+              </StackPanel>
+            </Button>
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="14" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <Border Background="#F0FFFFFF" CornerRadius="3" Padding="4,1"><TextBlock Text="1-8" FontSize="9" FontFamily="{StaticResource SFDisplayBlack}" Foreground="#081629"/></Border>
+              <TextBlock Text="QUICK USE" FontSize="10" FontFamily="{StaticResource SFDisplayBold}" Foreground="#DCEEFF" VerticalAlignment="Center"/>
+            </StackPanel>
+          </StackPanel>
+          <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Classes="fnPill" Content="CLOSE" Command="{Binding ToggleEmoteWheelCommand}"/>
+        </Grid>
+      </LayoutTransformControl>
+    </Grid>
+  </Grid>
+</UserControl>

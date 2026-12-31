@@ -27,6 +27,7 @@ public partial class InstallationProfile : ObservableValidator
     [NotifyPropertyChangedFor(nameof(TextureStreamingEnabled))]
     [NotifyPropertyChangedFor(nameof(LoadInstalledBundlesEnabled))]
     [NotifyPropertyChangedFor(nameof(IsCustom))]
+    [NotifyPropertyChangedFor(nameof(IsOffline))]
     private EFortniteVersion _fortniteVersion = EFortniteVersion.LatestInstalled;
     
     [NotifyDataErrorInfo]
@@ -60,19 +61,83 @@ public partial class InstallationProfile : ObservableValidator
     [ObservableProperty] private bool _isSelected;
 
     [JsonIgnore] public bool IsCustom => FortniteVersion is EFortniteVersion.Custom;
-    [JsonIgnore] public bool ArchiveDirectoryEnabled => FortniteVersion is not EFortniteVersion.LatestOnDemand;
+    [JsonIgnore] public bool IsOffline => FortniteVersion is EFortniteVersion.None;
+    [JsonIgnore] public bool ArchiveDirectoryEnabled => FortniteVersion is not EFortniteVersion.LatestOnDemand and not EFortniteVersion.None;
     [JsonIgnore] public bool UnrealVersionEnabled => IsCustom;
     [JsonIgnore] public bool EncryptionKeyEnabled => IsCustom;
     [JsonIgnore] public bool MappingsFileEnabled => IsCustom;
-    [JsonIgnore] public bool TextureStreamingEnabled => FortniteVersion is EFortniteVersion.LatestInstalled;
+    [JsonIgnore] public bool TextureStreamingEnabled => FortniteVersion is EFortniteVersion.LatestInstalled or EFortniteVersion.Custom;
     [JsonIgnore] public bool LoadInstalledBundlesEnabled => FortniteVersion is EFortniteVersion.LatestInstalled;
     [JsonIgnore] public bool CanFetchVersion => !string.IsNullOrWhiteSpace(FetchVersion);
-    
+
+    private DetectedFortniteBuild? _cachedBuildInfo;
+
+    [JsonIgnore]
+    public DetectedFortniteBuild BuildInfo => _cachedBuildInfo ??= FortniteBuildDetector.DetectBuildInfo(ArchiveDirectory);
+
+    [JsonIgnore]
+    public string DetectedVersionLabel => FortniteVersion switch
+    {
+        EFortniteVersion.LatestOnDemand => "On-Demand",
+        EFortniteVersion.None => "Offline",
+        _ => BuildInfo.DisplayVersionLabel
+    };
+
+    [JsonIgnore]
+    public string BuildSummaryText => FortniteVersion switch
+    {
+        EFortniteVersion.LatestOnDemand => "Streams directly from Epic CDN (no local archive folder required)",
+        EFortniteVersion.None => "Offline mode — no Fortnite installation required. Use Maps, Lobbies, or Game to import .fpmap / .flobby / .fdat snapshots on demand.",
+        _ => BuildInfo.DisplaySummary
+    };
+
+    [JsonIgnore]
+    public bool IsArchiveReady => FortniteVersion is EFortniteVersion.LatestOnDemand or EFortniteVersion.None
+                                  || (BuildInfo.DirectoryExists && BuildInfo.HasArchiveFiles);
+
+    [JsonIgnore]
+    public bool HasValidMappings => !IsCustom
+                                    || !UseMappingsFile
+                                    || (!string.IsNullOrWhiteSpace(MappingsFile) && File.Exists(MappingsFile));
+
+    [JsonIgnore]
+    public string StatusBadgeText => FortniteVersion is EFortniteVersion.None
+        ? "Offline Ready"
+        : !IsArchiveReady
+            ? "Missing Files"
+            : IsCustom && (!UseMappingsFile || !HasValidMappings)
+                ? "Needs .usmap"
+                : "Ready";
+
+    [JsonIgnore]
+    public string ModeSummaryText => FortniteVersion switch
+    {
+        EFortniteVersion.LatestInstalled => "Latest (Installed) • Auto API",
+        EFortniteVersion.LatestOnDemand => "Latest (On-Demand) • Cloud",
+        EFortniteVersion.None => "None (Offline) • .fpmap snapshots only",
+        EFortniteVersion.Custom when UseMappingsFile && !string.IsNullOrWhiteSpace(MappingsFile) =>
+            $"Custom ({UnrealVersion}) • {Path.GetFileName(MappingsFile)}",
+        EFortniteVersion.Custom => $"Custom ({UnrealVersion}) • No mappings",
+        _ => FortniteVersion.ToString()
+    };
+
+    public void RefreshBuildInfo()
+    {
+        _cachedBuildInfo = FortniteBuildDetector.DetectBuildInfo(ArchiveDirectory);
+        OnPropertyChanged(nameof(BuildInfo));
+        OnPropertyChanged(nameof(DetectedVersionLabel));
+        OnPropertyChanged(nameof(BuildSummaryText));
+        OnPropertyChanged(nameof(IsArchiveReady));
+        OnPropertyChanged(nameof(HasValidMappings));
+        OnPropertyChanged(nameof(StatusBadgeText));
+        OnPropertyChanged(nameof(ModeSummaryText));
+    }
+
     public async Task BrowseArchivePath()
     {
         if (await App.BrowseFolderDialog() is { } path)
         {
-            ArchiveDirectory = path;
+            ArchiveDirectory = FortniteBuildDetector.NormalizePaksDirectory(path);
         }
     }
     
@@ -81,19 +146,23 @@ public partial class InstallationProfile : ObservableValidator
         if (await App.BrowseFileDialog(fileTypes: Globals.MappingsFileType, suggestedFileName: MappingsFile) is { } path)
         {
             MappingsFile = path;
+            UseMappingsFile = true;
         }
     }
 
-    public async Task FetchVersionData()
+    public async Task<(bool Success, string Message)> TryFetchVersionDataAsync(string? versionOverride = null, bool showNotifications = true)
     {
-        if (!CanFetchVersion) return;
+        var version = (versionOverride ?? FetchVersion).Trim();
+        if (string.IsNullOrWhiteSpace(version))
+            return (false, "Enter a Fortnite version first (e.g. 43.11).");
 
-        var version = FetchVersion.Trim();
         var response = await Api.FortnitePorting.FortniteVersion(version);
         if (response is null)
         {
-            Info.Message("Fetch Data", $"Failed to data for {version}", InfoBarSeverity.Error);
-            return;
+            var errMsg = $"Failed to fetch keys/mappings for {version}.";
+            if (showNotifications)
+                Info.Message("Fetch Data", errMsg, InfoBarSeverity.Error);
+            return (false, errMsg);
         }
 
         MainKey = new FileEncryptionKey(response.Keys.MainKey.Key);
@@ -113,8 +182,10 @@ public partial class InstallationProfile : ObservableValidator
                 var downloaded = await Api.DownloadFileAsync(response.Mappings.Url, mappingsFilePath);
                 if (downloaded is not { Exists: true })
                 {
-                    Info.Message("Fetch Data", $"Failed to download mappings for {version}", InfoBarSeverity.Error);
-                    return;
+                    var errMsg = $"Failed to download mappings for {version}.";
+                    if (showNotifications)
+                        Info.Message("Fetch Data", errMsg, InfoBarSeverity.Error);
+                    return (false, errMsg);
                 }
 
                 File.SetCreationTime(mappingsFilePath, DateTime.Now);
@@ -132,11 +203,21 @@ public partial class InstallationProfile : ObservableValidator
 
         var keyCount = response.Keys.ExtraKeys.Count + 1;
         var mappingsMessage = mappingsFound
-            ? "and downloaded mappings for this version."
-            : "but mappings were not available for this version";
-        
-        Info.Message("Fetch Data", $"Successfully fetched {keyCount} keys for {response.Version} {mappingsMessage}",
-            InfoBarSeverity.Success);
+            ? $"and downloaded {Path.GetFileName(MappingsFile)}."
+            : "but mappings were not available for this version.";
+
+        var successMsg = $"Fetched {keyCount} keys for v{response.Version} {mappingsMessage}";
+        if (showNotifications)
+            Info.Message("Fetch Data", successMsg, InfoBarSeverity.Success);
+
+        RefreshBuildInfo();
+        return (true, successMsg);
+    }
+
+    public async Task FetchVersionData()
+    {
+        if (!CanFetchVersion) return;
+        await TryFetchVersionDataAsync(FetchVersion, showNotifications: true);
     }
     
     public async Task AddEncryptionKey()
@@ -164,6 +245,15 @@ public partial class InstallationProfile : ObservableValidator
             case nameof(FortniteVersion):
             {
                 ValidateAllProperties();
+                RefreshBuildInfo();
+                break;
+            }
+            case nameof(ArchiveDirectory):
+            case nameof(UnrealVersion):
+            case nameof(UseMappingsFile):
+            case nameof(MappingsFile):
+            {
+                RefreshBuildInfo();
                 break;
             }
         }

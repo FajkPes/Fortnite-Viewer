@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using CUE4Parse.GameTypes.FN.Assets.Exports.DataAssets;
@@ -10,11 +11,15 @@ namespace FortnitePorting.Extensions;
 
 public static class CUE4ParseExtensions
 {
+    // Cache resolved MarkerDisplay structs per VehicleActorClass path so Cars tab enumeration
+    // loads each BR vehicle Blueprint AT MOST ONCE instead of 3x (LowRes + HighRes + DisplayName)!
+    private static readonly ConcurrentDictionary<string, (FStructFallback? Primary, FStructFallback? Super)> _vehicleMarkerCache = new(StringComparer.OrdinalIgnoreCase);
+
     extension(UObject asset)
     {
         public T? GetVehicleMetadata<T>(Func<IPropertyHolder, T?> selector)
         {
-            FStructFallback? GetMarkerDisplay(UBlueprintGeneratedClass? blueprint)
+            static FStructFallback? GetMarkerDisplay(UBlueprintGeneratedClass? blueprint)
             {
                 var obj = blueprint?.ClassDefaultObject.Load();
                 return obj?.GetOrDefault<FStructFallback>("MarkerDisplay");
@@ -23,12 +28,28 @@ public static class CUE4ParseExtensions
             if (selector(asset) is { } fromAsset)
                 return fromAsset;
 
-            var vehicle = asset.Get<UBlueprintGeneratedClass>("VehicleActorClass");
-            if (GetMarkerDisplay(vehicle) is { } marker && selector(marker) is { } fromMarker)
+            var cacheKey = asset.GetPathName();
+            var (marker, superMarker) = _vehicleMarkerCache.GetOrAdd(cacheKey, _ =>
+            {
+                try
+                {
+                    if (!asset.TryGetValue(out UBlueprintGeneratedClass vehicle, "VehicleActorClass") || vehicle is null)
+                        return (null, null);
+                    var primary = GetMarkerDisplay(vehicle);
+                    var vehicleSuper = vehicle.SuperStruct?.Load<UBlueprintGeneratedClass>();
+                    var super = GetMarkerDisplay(vehicleSuper);
+                    return (primary, super);
+                }
+                catch
+                {
+                    return (null, null);
+                }
+            });
+
+            if (marker is not null && selector(marker) is { } fromMarker)
                 return fromMarker;
 
-            var vehicleSuper = vehicle.SuperStruct.Load<UBlueprintGeneratedClass>();
-            return GetMarkerDisplay(vehicleSuper) is { } superMarker ? selector(superMarker) : default;
+            return superMarker is not null ? selector(superMarker) : default;
         }
 
         public T? GetVehicleMetadata<T>(params string[] names) where T : class

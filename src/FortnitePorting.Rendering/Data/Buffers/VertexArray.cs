@@ -9,7 +9,9 @@ public class VertexArray<T> : HandleContainer where T : unmanaged
 
     public override void Delete()
     {
+        if (_handle == 0) return;
         GL.DeleteVertexArray(_handle);
+        _handle = 0;
     }
     
     public unsafe void VertexAttribPointer(uint index, int count, VertexAttribPointerType type, int stride, int offset)

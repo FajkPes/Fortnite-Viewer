@@ -12,11 +12,10 @@ public class RenderingXControl(RenderingXContext context) : NativeControlHost
 {
     private readonly RenderingXContext Context = context;
     private PlatformHandle? Handle;
-    // 4ms (~250 Hz) at Render priority: silky-smooth 120/240 FPS mouse-look without starving Avalonia's UI/Input dispatcher
-    // when Win32 timeBeginPeriod(1) is active!
-    private readonly DispatcherTimer _eventTimer = new(DispatcherPriority.Render)
+    private TopLevel? _cachedTopLevel;
+    private readonly DispatcherTimer _eventTimer = new(DispatcherPriority.Input)
     {
-        Interval = TimeSpan.FromMilliseconds(4)
+        Interval = TimeSpan.FromMilliseconds(OperatingSystem.IsWindows() ? 16 : 4)
     };
 
     protected override unsafe IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
@@ -33,6 +32,7 @@ public class RenderingXControl(RenderingXContext context) : NativeControlHost
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
+        _cachedTopLevel = TopLevel.GetTopLevel(this);
 
         Context.StartEmbedded();
         Context.Resume();
@@ -47,12 +47,15 @@ public class RenderingXControl(RenderingXContext context) : NativeControlHost
     {
         _eventTimer.Stop();
         _eventTimer.Tick -= OnEventTick;
+        _cachedTopLevel = null;
         Context.Pause();
         base.OnUnloaded(e);
     }
 
     private void OnEventTick(object? sender, EventArgs e)
     {
+        if (_cachedTopLevel is Avalonia.Controls.Window { IsActive: false })
+            return;
         Context.ProcessEvents();
     }
 }

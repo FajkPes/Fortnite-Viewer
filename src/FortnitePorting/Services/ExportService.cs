@@ -49,6 +49,9 @@ public class ExportService(
     private ExportSession CreateSession(ExportDataMeta metaData)
         => new(metaData, OpenCustomAssetAvares);
 
+    public ExportSession CreateViewerSession(ExportDataMeta metaData)
+        => CreateSession(metaData);
+
     public async Task ExportTastyRig(ExportDataMeta metaData)
     {
         await TaskService.RunAsync(async () =>
@@ -129,6 +132,170 @@ public class ExportService(
         return exportedProperly;
     }
 
+    public readonly record struct WorldStreamStats(
+        long WallMs,
+        long SumCellMs,
+        long MaxCellMs,
+        long WaitUploadMs,
+        long GcCompactMs,
+        int GcGen2Compactions,
+        int Chunks);
+
+    /// <summary>
+    /// Continuous work-stealing World Partition streaming pipeline: keeps all CPU workers saturated
+    /// with zero per-batch barrier stalls, drops every UWorld immediately after export, and overlaps
+    /// bounded chunk uploads into the 3D Viewer to keep RAM strictly flat.
+    /// </summary>
+    public async Task<WorldStreamStats> StreamWorldCellsForViewerAsync(
+        IReadOnlyList<string> cellPaths,
+        ExportDataMeta metaData,
+        Func<MeshExport[], int, Task> onChunkReady,
+        Action<int> onCellDone,
+        Action<int>? onProgressOnly = null,
+        int startDoneCount = 0,
+        int chunkTargetSize = 48,
+        int? workerOverride = null)
+    {
+        if (cellPaths.Count == 0 || metaData.CancellationToken.IsCancellationRequested)
+            return default;
+
+        var isConstrainedRam = SystemStorageMonitor.IsConstrainedRamMachine;
+        var workers = workerOverride ?? (isConstrainedRam
+            ? Math.Clamp(Environment.ProcessorCount - 1, 4, 8)
+            : Math.Clamp(Environment.ProcessorCount - 2, 4, 14));
+        var flushSize = isConstrainedRam ? Math.Min(chunkTargetSize, 24) : Math.Max(chunkTargetSize, 32);
+        var lohHeadroom = FortnitePorting.WindowModels.ModelPreviewWindowModel.ComputeStreamingLohHeadroomBytes();
+        var nextLohThreshold = GC.GetTotalMemory(false) + lohHeadroom;
+
+        var wallSw = System.Diagnostics.Stopwatch.StartNew();
+        var sumCellTicks = 0L;
+        var maxCellTicks = 0L;
+        var waitUploadMs = 0L;
+        var gcCompactMs = 0L;
+        var gcGen2Count = 0;
+        var chunks = 0;
+        var doneCount = startDoneCount;
+
+        // Bounded producer-consumer channel (24 cells max) keeps ALL export workers saturated without
+        // buffering 100+ cells of UObjects/MeshExports in RAM (cuts peak RAM & Gen2 GC pauses dramatically!).
+        var channel = System.Threading.Channels.Channel.CreateBounded<MeshExport>(
+            new System.Threading.Channels.BoundedChannelOptions(isConstrainedRam ? 16 : 24)
+            {
+                SingleReader = true,
+                FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait
+            });
+
+        var consumerTask = Task.Run(async () =>
+        {
+            var batch = new List<MeshExport>(flushSize);
+            Task pendingUpload = Task.CompletedTask;
+            var reader = channel.Reader;
+            while (await reader.WaitToReadAsync(metaData.CancellationToken))
+            {
+                while (batch.Count < flushSize && reader.TryRead(out var item))
+                    batch.Add(item);
+
+                if (batch.Count >= flushSize || (!reader.Completion.IsCompleted && batch.Count > 0 && reader.Count == 0 && batch.Count >= 16))
+                {
+                    var exportsToSend = batch.ToArray();
+                    batch.Clear();
+                    var doneSnap = System.Threading.Volatile.Read(ref doneCount);
+
+                    var wSw = System.Diagnostics.Stopwatch.StartNew();
+                    await pendingUpload;
+                    wSw.Stop();
+                    waitUploadMs += wSw.ElapsedMilliseconds;
+
+                    FortnitePorting.Exporting.Context.ExportContext.ClearViewerStaticMeshBatchCache();
+                    pendingUpload = onChunkReady(exportsToSend, doneSnap);
+                    chunks++;
+
+                    var gcSw = System.Diagnostics.Stopwatch.StartNew();
+                    var g2Before = GC.CollectionCount(2);
+                    FortnitePorting.WindowModels.ModelPreviewWindowModel.CompactLohAdaptive(ref nextLohThreshold, lohHeadroom);
+                    gcSw.Stop();
+                    gcCompactMs += gcSw.ElapsedMilliseconds;
+                    if (GC.CollectionCount(2) > g2Before)
+                        gcGen2Count++;
+                }
+            }
+
+            if (batch.Count > 0 && !metaData.CancellationToken.IsCancellationRequested)
+            {
+                var exportsToSend = batch.ToArray();
+                batch.Clear();
+                var doneSnap = System.Threading.Volatile.Read(ref doneCount);
+                var wSw = System.Diagnostics.Stopwatch.StartNew();
+                await pendingUpload;
+                wSw.Stop();
+                waitUploadMs += wSw.ElapsedMilliseconds;
+                FortnitePorting.Exporting.Context.ExportContext.ClearViewerStaticMeshBatchCache();
+                pendingUpload = onChunkReady(exportsToSend, doneSnap);
+                chunks++;
+            }
+
+            var fwSw = System.Diagnostics.Stopwatch.StartNew();
+            await pendingUpload;
+            fwSw.Stop();
+            waitUploadMs += fwSw.ElapsedMilliseconds;
+        }, metaData.CancellationToken);
+
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, cellPaths.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Max(4, isConstrainedRam ? workers : workers - 1), CancellationToken = metaData.CancellationToken },
+            async (idx, ct) =>
+            {
+                var cT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                MeshExport? cellExport = null;
+                try
+                {
+                    var world = await UEParse.Provider!.SafeLoadPackageObjectAsync<UObject>(cellPaths[idx]);
+                    if (world is not null)
+                    {
+                        var session = CreateSession(metaData);
+                        if (session.CreateExport(world.Name, world, EExportType.World, [], null) is MeshExport me)
+                        {
+                            await me.WaitForExports();
+                            cellExport = me;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("Skipped streaming cell {Path}: {Msg}", cellPaths[idx], ex.Message);
+                }
+
+                var cElapsed = System.Diagnostics.Stopwatch.GetTimestamp() - cT0;
+                System.Threading.Interlocked.Add(ref sumCellTicks, cElapsed);
+                long curMax;
+                while (cElapsed > (curMax = System.Threading.Volatile.Read(ref maxCellTicks)))
+                    if (System.Threading.Interlocked.CompareExchange(ref maxCellTicks, cElapsed, curMax) == curMax)
+                        break;
+
+                onCellDone(idx);
+                var nowDone = System.Threading.Interlocked.Increment(ref doneCount);
+                if (cellExport is not null && cellExport.Meshes.Count > 0)
+                    await channel.Writer.WriteAsync(cellExport, ct);
+                if (onProgressOnly is not null && (nowDone & 15) == 0)
+                    onProgressOnly(nowDone);
+            });
+
+        channel.Writer.TryComplete();
+        await consumerTask;
+        FortnitePorting.Exporting.Context.ExportContext.ClearViewerStaticMeshBatchCache();
+        wallSw.Stop();
+
+        var freqToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        return new WorldStreamStats(
+            wallSw.ElapsedMilliseconds,
+            (long)(sumCellTicks * freqToMs),
+            (long)(maxCellTicks * freqToMs),
+            waitUploadMs,
+            gcCompactMs,
+            gcGen2Count,
+            chunks);
+    }
+
     public async Task<MeshExport[]> ExportWorldChunkForViewerAsync(IReadOnlyList<UObject> worlds, ExportDataMeta metaData)
     {
         if (worlds.Count == 0 || metaData.CancellationToken.IsCancellationRequested)
@@ -137,7 +304,10 @@ public class ExportService(
         return await Task.Run(async () =>
         {
             var results = new MeshExport?[worlds.Count];
-            var workers = Math.Min(worlds.Count, Math.Clamp(Environment.ProcessorCount - 1, 4, 8));
+            var maxWorkers = SystemStorageMonitor.IsConstrainedRamMachine
+                ? Math.Clamp(Environment.ProcessorCount - 1, 4, 8)
+                : Math.Clamp(Environment.ProcessorCount, 4, 16);
+            var workers = Math.Min(worlds.Count, maxWorkers);
 
             // Export all cells in the chunk in PARALLEL across CPU cores (each cell uses its own ExportContext!)
             Parallel.For(0, worlds.Count, new ParallelOptions

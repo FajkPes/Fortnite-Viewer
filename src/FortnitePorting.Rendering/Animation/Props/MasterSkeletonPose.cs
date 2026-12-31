@@ -84,35 +84,14 @@ public sealed class MasterSkeletonPose
 
         public static SkeletonSocketMap FromSkeleton(USkeleton skeleton, USkeletalMesh? mesh = null)
         {
-            var socketBindings = new List<SkeletonSocketBinding>();
-            AddSockets(socketBindings, skeleton.Sockets);
-
+            var map = new Dictionary<string, (string BoneName, FTransform Relative)>(StringComparer.OrdinalIgnoreCase);
+            SkeletalPoseEvaluator.AppendSockets(map, skeleton.Sockets);
             if (mesh?.Sockets is { Length: > 0 } meshSockets)
-                AddSockets(socketBindings, meshSockets);
-
-            return new SkeletonSocketMap(socketBindings);
+                SkeletalPoseEvaluator.AppendSockets(map, meshSockets);
+            return new SkeletonSocketMap(map.Select(kv => new SkeletonSocketBinding(kv.Key, kv.Value.BoneName, kv.Value.Relative)));
         }
 
         public bool TryGetSocket(string name, out SkeletonSocketBinding binding)
             => _bindingsByName.TryGetValue(name, out binding);
-
-        private static void AddSockets(List<SkeletonSocketBinding> socketBindings, FPackageIndex[] socketPackageIndices)
-        {
-            foreach (var socketPackageIndex in socketPackageIndices)
-            {
-                if (socketPackageIndex.Load<USkeletalMeshSocket>() is not { } skeletalMeshSocket)
-                    continue;
-
-                var relativeTransform = new FTransform(
-                    skeletalMeshSocket.RelativeRotation.Quaternion(),
-                    skeletalMeshSocket.RelativeLocation,
-                    skeletalMeshSocket.RelativeScale);
-
-                socketBindings.Add(new SkeletonSocketBinding(
-                    skeletalMeshSocket.SocketName.Text,
-                    skeletalMeshSocket.BoneName.Text,
-                    relativeTransform));
-            }
-        }
     }
 }

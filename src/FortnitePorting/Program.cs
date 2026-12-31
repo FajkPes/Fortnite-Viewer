@@ -90,7 +90,7 @@ internal static class Program
             pipe.Connect(1000);
 
             var writer = new BinaryWriter(pipe);
-            writer.Write(args[0]);
+            writer.Write(args.Length > 0 ? args[0] : string.Empty);
         }
         catch (Exception e)
         {

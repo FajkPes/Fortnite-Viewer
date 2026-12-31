@@ -1,0 +1,203 @@
+#version 460 core
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// Conservative per-instance GPU Frustum + Hi-Z Depth Pyramid Occlusion Culler.
+// Compacts surviving instance matrices in-place inside each batch's exclusive
+// [baseInstance, baseInstance + maxCount) slice and increments outCmd.instanceCount.
+
+struct DrawCmd
+{
+    uint count;
+    uint instanceCount;
+    uint firstIndex;
+    int baseVertex;
+    uint baseInstance;
+};
+
+layout(std430, binding = 1) readonly buffer SrcInstanceBuffer {
+    mat4 uSrcMatrices[];
+};
+
+layout(std430, binding = 6) readonly buffer BatchMetaBuffer {
+    // x = srcBaseInstance, y = triCountPerInstance, z = flags (bit 0 = skipHiZ), w = outBaseInstance
+    uvec4 uBatchMeta[];
+};
+
+layout(std430, binding = 7) readonly buffer BatchBoundsBuffer {
+    // 2 vec4 per batch: [2*b] = localMin.xyz (GL meters), [2*b + 1] = localMax.xyz (GL meters)
+    // localMin.w > 0.5 marks invalid bounds -> always keep visible.
+    vec4 uBatchBounds[];
+};
+
+layout(std430, binding = 8) readonly buffer InstancePairBuffer {
+    // x = batchIdx, y = localInstIdx (0..maxCount-1)
+    uvec2 uPairs[];
+};
+
+layout(std430, binding = 9) buffer OutCmdBuffer {
+    DrawCmd uOutCmds[];
+};
+
+layout(std430, binding = 10) writeonly buffer OutInstanceBuffer {
+    mat4 uCompactedMatrices[];
+};
+
+layout(std430, binding = 11) buffer StatsBuffer {
+    // [0] = tested, [1] = hizCulled, [2] = frustumCulled, [3] = culledTrisLo, [4] = culledTrisHi
+    uint uStats[];
+};
+
+uniform sampler2D uHiZTex;
+uniform mat4 uViewProj;
+uniform uint uPairCount;
+uniform int uMipCount;
+uniform ivec2 uMipSizes[16];
+uniform float uNearClip;
+uniform int uEnableHiZ;
+
+void AddCulledTris(uint tris)
+{
+    uint prev = atomicAdd(uStats[3], tris);
+    if (prev + tris < prev)
+        atomicAdd(uStats[4], 1u);
+}
+
+void main()
+{
+    uint tid = gl_GlobalInvocationID.x;
+    if (tid >= uPairCount)
+        return;
+
+    uvec2 pair = uPairs[tid];
+    uint batchIdx = pair.x;
+    uint localIdx = pair.y;
+
+    uvec4 meta = uBatchMeta[batchIdx];
+    uint baseInst = meta.x;
+    uint triCount = meta.y;
+    uint bFlags = meta.z;
+    uint outBaseInst = meta.w;
+
+    mat4 model = uSrcMatrices[baseInst + localIdx];
+    vec4 bMin4 = uBatchBounds[batchIdx * 2u];
+    vec4 bMax4 = uBatchBounds[batchIdx * 2u + 1u];
+
+    bool keep = false;
+    bool frustumCulled = false;
+    bool hizCulled = false;
+
+    if (bMin4.w > 0.5)
+    {
+        keep = true;
+    }
+    else
+    {
+        vec3 bMin = bMin4.xyz;
+        vec3 bMax = bMax4.xyz;
+
+        // OpenTK row-major convention: clip = vec4(pos, 1.0) * model * uViewProj
+        bool anyBehindNear = false;
+        int outLeft = 0;
+        int outRight = 0;
+        int outBottom = 0;
+        int outTop = 0;
+        int outFar = 0;
+
+        vec2 ndcMin = vec2( 1e9);
+        vec2 ndcMax = vec2(-1e9);
+        float minNdcZ = 1.0;
+
+        for (int i = 0; i < 8; i++)
+        {
+            vec3 corner = vec3(
+                (i & 1) != 0 ? bMax.x : bMin.x,
+                (i & 2) != 0 ? bMax.y : bMin.y,
+                (i & 4) != 0 ? bMax.z : bMin.z);
+
+            vec4 world = vec4(corner, 1.0) * model;
+            vec4 clip = world * uViewProj;
+
+            if (clip.x < -clip.w) outLeft++;
+            if (clip.x >  clip.w) outRight++;
+            if (clip.y < -clip.w) outBottom++;
+            if (clip.y >  clip.w) outTop++;
+            if (clip.z >  clip.w) outFar++;
+
+            if (clip.w <= uNearClip + 0.35)
+            {
+                anyBehindNear = true;
+                continue;
+            }
+
+            float invW = 1.0 / clip.w;
+            vec3 ndc = clip.xyz * invW;
+            ndcMin = min(ndcMin, ndc.xy);
+            ndcMax = max(ndcMax, ndc.xy);
+            minNdcZ = min(minNdcZ, ndc.z);
+        }
+
+        if (outLeft == 8 || outRight == 8 || outBottom == 8 || outTop == 8 || outFar == 8)
+        {
+            frustumCulled = true;
+        }
+        else if (anyBehindNear || uEnableHiZ == 0 || (bFlags & 1u) != 0u)
+        {
+            keep = true;
+        }
+        else
+        {
+            vec2 uvMin = clamp(ndcMin * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+            vec2 uvMax = clamp(ndcMax * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+            float minDepth = clamp(minNdcZ * 0.5 + 0.5, 0.0, 1.0);
+
+            if (uvMax.x <= uvMin.x || uvMax.y <= uvMin.y)
+            {
+                keep = true;
+            }
+            else
+            {
+                vec2 baseSz = vec2(uMipSizes[0]);
+                vec2 rectPx = (uvMax - uvMin) * baseSz;
+                float maxDim = max(rectPx.x, rectPx.y);
+                // 4x per mip: mip level = ceil(log4(maxDim)) = ceil(log2(maxDim) * 0.5)
+                int mip = (maxDim <= 1.0) ? 0 : clamp(int(ceil(log2(maxDim) * 0.5)), 0, uMipCount - 1);
+
+                ivec2 mSz = uMipSizes[mip];
+                ivec2 mMax = mSz - ivec2(1);
+                ivec2 p0 = clamp(ivec2(floor(uvMin * vec2(mSz))), ivec2(0), mMax);
+                ivec2 p1 = clamp(ivec2(floor(uvMax * vec2(mSz))), ivec2(0), mMax);
+
+                float hizMax = 0.0;
+                for (int sy = p0.y; sy <= p1.y; sy++)
+                {
+                    for (int sx = p0.x; sx <= p1.x; sx++)
+                    {
+                        hizMax = max(hizMax, texelFetch(uHiZTex, ivec2(sx, sy), mip).r);
+                    }
+                }
+
+                // Conservative guard: never cull if pyramid sample is empty (0.0) or within precision bias.
+                if (hizMax > 0.0001 && minDepth > hizMax + 0.0008)
+                    hizCulled = true;
+                else
+                    keep = true;
+            }
+        }
+    }
+
+    if (keep)
+    {
+        uint dst = atomicAdd(uOutCmds[batchIdx].instanceCount, 1u);
+        uCompactedMatrices[outBaseInst + dst] = model;
+    }
+    else if (frustumCulled)
+    {
+        atomicAdd(uStats[2], 1u);
+        AddCulledTris(triCount);
+    }
+    else if (hizCulled)
+    {
+        atomicAdd(uStats[1], 1u);
+        AddCulledTris(triCount);
+    }
+}

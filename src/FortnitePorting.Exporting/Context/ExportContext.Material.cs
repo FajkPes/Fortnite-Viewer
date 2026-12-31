@@ -1,7 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using ConcurrentCollections;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Material.Editor;
 using CUE4Parse.UE4.Assets.Exports.Nanite;
@@ -21,7 +21,7 @@ namespace FortnitePorting.Exporting.Context;
 
 public partial class ExportContext
 {
-    private ConcurrentHashSet<ExportMaterial> MaterialCache = [];
+    private readonly ConcurrentDictionary<string, ExportMaterial> MaterialCache = new(StringComparer.OrdinalIgnoreCase);
     
     public ExportMaterial? Material(UMaterialInterface? material, int index)
     {
@@ -35,12 +35,14 @@ public partial class ExportContext
             && naniteMatStruct.OverrideMaterial.TryLoad(out UMaterialInterface naniteMat))
             exportMat = naniteMat;
 
-        var hash = exportMat.GetPathName().GetHashCode();
-        if (MaterialCache.FirstOrDefault(mat => mat.Hash == hash) is { } existing) return existing with { Slot = index};
+        var matPath = exportMat.GetPathName();
+        if (MaterialCache.TryGetValue(matPath, out var existing))
+            return existing with { Slot = index };
 
+        var hash = matPath.GetHashCode();
         var exportMaterial = new ExportMaterial
         {
-            Path = exportMat.GetPathName(),
+            Path = matPath,
             Name = exportMat.Name,
             Slot = index,
             Hash = hash,
@@ -54,7 +56,7 @@ public partial class ExportContext
             exportMaterial.OverrideBlendMode = (exportMat as UMaterialInstanceConstant)?.BasePropertyOverrides?.BlendMode ?? exportMaterial.BaseBlendMode;
         }
 
-        MaterialCache.Add(exportMaterial);
+        MaterialCache.TryAdd(matPath, exportMaterial);
         return exportMaterial;
     }
     
@@ -204,7 +206,12 @@ public partial class ExportContext
         if (param.TryGetValue(out FName paramName, "ParamName")
             && param.TryGetValue(out FSoftObjectPath texturePath, "Value")
             && texturePath.TryLoad(out UTexture texture))
-            return new TextureParameter(paramName.PlainText, new ExportTexture(Export(texture, embeddedAsset: texture.Owner != null), texture.SRGB, texture.CompressionSettings));
+        {
+            var texPath = Meta.ExportLocation.IsViewer
+                ? texture.GetPathName()
+                : Export(texture, embeddedAsset: texture.Owner != null);
+            return new TextureParameter(paramName.PlainText, new ExportTexture(texPath, texture.SRGB, texture.CompressionSettings, texture as UTexture2D));
+        }
 
         return null;
     }
@@ -308,7 +315,8 @@ public partial class ExportContext
         {
             if (parameterCollection.Textures.Any(x => x.Name == param.Name)) continue;
             if (!param.Value.TryLoad(out UTexture texture)) continue;
-            parameterCollection.Textures.AddUnique(new TextureParameter(param.Name, new ExportTexture(Export(texture), texture.SRGB, texture.CompressionSettings)));
+            var texPath = Meta.ExportLocation.IsViewer ? texture.GetPathName() : Export(texture);
+            parameterCollection.Textures.AddUnique(new TextureParameter(param.Name, new ExportTexture(texPath, texture.SRGB, texture.CompressionSettings, texture as UTexture2D)));
         }
 
         var floatParams = data.GetOrDefault<FStyleParameter<float>[]>("FloatParams");

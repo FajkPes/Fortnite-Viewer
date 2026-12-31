@@ -1,0 +1,98 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:windowModels="clr-namespace:FortnitePorting.WindowModels"
+             xmlns:services="clr-namespace:FortnitePorting.Services"
+             xmlns:avalonia="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="FortnitePorting.Controls.Lobby.LobbyStylePicker"
+             x:DataType="windowModels:ModelPreviewWindowModel">
+
+  <UserControl.Styles>
+    <StyleInclude Source="avares://FortnitePorting/Controls/Lobby/LobbyTheme.axaml"/>
+    <Style Selector="Button.fnStyleTile">
+      <Setter Property="Width" Value="104"/>
+      <Setter Property="Height" Value="112"/>
+      <Setter Property="CornerRadius" Value="9"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Background" Value="#964982C8"/>
+      <Setter Property="BorderBrush" Value="#2EFFFFFF"/>
+      <Setter Property="BorderThickness" Value="1.5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="Button.fnStyleTile.active">
+      <Setter Property="BorderBrush" Value="#FFFFE600"/>
+      <Setter Property="BorderThickness" Value="2.5"/>
+      <Setter Property="Background" Value="#D670AEF8"/>
+    </Style>
+    <Style Selector="Button.fnStyleTile:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#D678B4FA"/>
+    </Style>
+  </UserControl.Styles>
+
+  <!-- Right-side visual Style Picker grouped by variant Channel (works across Outfits, Sidekicks, Backblings, Pickaxes) -->
+  <Border Width="378" MaxHeight="500" CornerRadius="14" Background="#EC051B42" Padding="14,14,10,14"
+          BorderBrush="#2E88BEFF" BorderThickness="1">
+    <DockPanel>
+      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+        <Button DockPanel.Dock="Right" Classes="fnChip" Content="ESC BACK" Command="{Binding CloseStylePickerCommand}" VerticalAlignment="Center"/>
+        <StackPanel Spacing="1">
+          <TextBlock Text="STYLES" FontSize="21" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic" Foreground="White" Padding="0,0,8,0"/>
+          <TextBlock Text="{Binding StylePickerTitle}" FontSize="10.5" FontFamily="{StaticResource SFDisplayBold}" Foreground="#9EC8FA" TextTrimming="CharacterEllipsis" MaxWidth="230"/>
+        </StackPanel>
+      </DockPanel>
+
+      <ScrollViewer>
+        <ItemsControl ItemsSource="{Binding StylePickerChannels}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="windowModels:LobbyStyleChannelGroup">
+              <StackPanel Spacing="6" Margin="0,0,0,12">
+                <TextBlock Text="{Binding ChannelName}" FontSize="11" FontFamily="{StaticResource SFDisplayBlack}" FontStyle="Italic"
+                           Foreground="#DCEEFF" Padding="0,0,8,0"/>
+                <ItemsControl ItemsSource="{Binding Options}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="services:LobbyStyleOption">
+                      <Button Classes="fnStyleTile" Classes.active="{Binding IsSelected}" Margin="0,0,7,7"
+                              Command="{Binding $parent[UserControl].((windowModels:ModelPreviewWindowModel)DataContext).SelectLobbyStyleOptionCommand}"
+                              CommandParameter="{Binding}"
+                              ToolTip.Tip="{Binding Display}">
+                        <Grid>
+                          <Image Source="{Binding Icon}" Stretch="UniformToFill"
+                                 IsVisible="{Binding Icon, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                          <Border Width="48" Height="48" CornerRadius="24" Margin="0,0,0,18"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Background="{Binding SwatchBrush}" BorderBrush="#AAFFFFFF" BorderThickness="2"
+                                  IsVisible="{Binding HasSwatch}"/>
+                          <avalonia:MaterialIcon Kind="PaletteOutline" Width="28" Height="28" Foreground="#B8E0FF"
+                                                 HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,18"
+                                                 IsVisible="{Binding ShowFallbackIcon}"/>
+                          <Border Width="18" Height="18" CornerRadius="9" Background="#FFFFE600"
+                                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,5,0"
+                                  IsVisible="{Binding IsSelected}">
+                            <avalonia:MaterialIcon Kind="Check" Width="12" Height="12" Foreground="#081629"/>
+                          </Border>
+                          <Border VerticalAlignment="Bottom" Padding="5,10,5,4">
+                            <Border.Background>
+                              <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                <GradientStop Color="#0004142E" Offset="0.0"/>
+                                <GradientStop Color="#EC04142E" Offset="1.0"/>
+                              </LinearGradientBrush>
+                            </Border.Background>
+                            <TextBlock Text="{Binding Name}" FontSize="9.5" FontFamily="{StaticResource SFDisplayBold}"
+                                       Foreground="White" TextTrimming="CharacterEllipsis" TextAlignment="Center"/>
+                          </Border>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</UserControl>

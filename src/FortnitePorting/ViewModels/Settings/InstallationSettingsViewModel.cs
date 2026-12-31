@@ -21,6 +21,7 @@ public partial class InstallationSettingsViewModel : SettingsViewModelBase
     [JsonIgnore] public CUE4ParseService UEParse => AppServices.UEParse;
     
     [ObservableProperty] private bool _finishedSetup;
+    [ObservableProperty] private bool _showProfilePickerOnStartup = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRemoveProfiles))]
@@ -28,15 +29,49 @@ public partial class InstallationSettingsViewModel : SettingsViewModelBase
 
     [JsonIgnore] public bool CanRemoveProfiles => Profiles.Count > 1;
 
-    [JsonIgnore] public InstallationProfile CurrentProfile => Profiles.FirstOrDefault(profile => profile.IsSelected);
+    [JsonIgnore] public InstallationProfile? CurrentProfile => Profiles.FirstOrDefault(profile => profile.IsSelected) ?? Profiles.FirstOrDefault();
+
+    public void SelectProfile(InstallationProfile target)
+    {
+        foreach (var profile in Profiles)
+            profile.IsSelected = ReferenceEquals(profile, target);
+
+        SelectedEditProfile = target;
+        OnPropertyChanged(nameof(CurrentProfile));
+    }
 
     [ObservableProperty]
     [property: JsonIgnore]
     private InstallationProfile _selectedEditProfile;
 
+    public InstallationSettingsViewModel()
+    {
+        HookProfilesCollection(_profiles);
+    }
+
+    partial void OnProfilesChanged(ObservableCollection<InstallationProfile> value)
+    {
+        HookProfilesCollection(value);
+        OnPropertyChanged(nameof(CanRemoveProfiles));
+        OnPropertyChanged(nameof(CurrentProfile));
+    }
+
+    private void HookProfilesCollection(ObservableCollection<InstallationProfile>? collection)
+    {
+        if (collection is null) return;
+        collection.CollectionChanged -= OnProfilesCollectionChanged;
+        collection.CollectionChanged += OnProfilesCollectionChanged;
+    }
+
+    private void OnProfilesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(CanRemoveProfiles));
+        OnPropertyChanged(nameof(CurrentProfile));
+    }
+
     public override async Task Initialize()
     {
-        Profiles.CollectionChanged += (sender, args) => OnPropertyChanged(nameof(CanRemoveProfiles));
+        HookProfilesCollection(Profiles);
     }
 
     [RelayCommand]

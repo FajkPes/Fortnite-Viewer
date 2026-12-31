@@ -43,7 +43,7 @@ public partial class AssetStyleInfo : ObservableObject
         if (addDefault)
         {
             var noneIcon = UEParse.Provider.LoadPackageObject<UTexture2D>("/Game/UI/Foundation/Textures/Icons/Locker/T_Ui_Elastic_NoColor");
-            StyleDatas.Add(new AssetStyleData("Universal", new FStructFallback(), noneIcon.Decode()!.ToWriteableBitmap()));
+            StyleDatas.Add(new AssetStyleData("Universal", new FStructFallback(), noneIcon.Decode(maxMipSize: 128)!.ToWriteableBitmap()));
         }
         
         foreach (var style in styles)
@@ -59,7 +59,7 @@ public partial class AssetStyleInfo : ObservableObject
             var previewBitmap = fallbackPreviewImage;
             if (style.TryGetValue(out UTexture2D previewTexture, "PreviewImage"))
             {
-                previewBitmap = previewTexture.Decode()!.ToWriteableBitmap();
+                previewBitmap = previewTexture.Decode(maxMipSize: 128)!.ToWriteableBitmap();
             }
             // TODO: Add color-based icons for color styles?
 
@@ -79,15 +79,18 @@ public partial class AssetStyleInfo : ObservableObject
             var previewBitmap = fallbackPreviewImage;
             if (AssetLoader.GetIconPath(style) is { } iconPath
                 && UEParse.Provider.TryLoadPackageObject<UTexture2D>(iconPath, out var texture)
-                && texture.Decode()?.ToSkBitmap() is { } iconBitmap)
+                && texture.Decode(maxMipSize: 128)?.ToSkBitmap() is { } iconBitmap)
             {
-                var rarity = style.GetOrDefault("Rarity", EFortRarity.Uncommon);
-                if (style.GetDataListItem<FName?>("Rarity") is { } dataListRarityName
-                        && Enum.TryParse(dataListRarityName.Text.SubstringAfter("::"), out EFortRarity dataListRarity))
-                    rarity = dataListRarity;
-                
-                var image = CreateDisplayImage(iconBitmap, rarity);
-                previewBitmap = image.ToWriteableBitmap();
+                using (iconBitmap)
+                {
+                    var rarity = style.GetOrDefault("Rarity", EFortRarity.Uncommon);
+                    if (style.GetDataListItem<FName?>("Rarity") is { } dataListRarityName
+                            && Enum.TryParse(dataListRarityName.Text.SubstringAfter("::"), out EFortRarity dataListRarity))
+                        rarity = dataListRarity;
+                    
+                    using var image = CreateDisplayImage(iconBitmap, rarity);
+                    previewBitmap = image.ToWriteableBitmap();
+                }
             }
             
 
@@ -120,7 +123,7 @@ public partial class AssetStyleInfo : ObservableObject
         {
             var colorValue = color.GetOrDefault<FLinearColor>("ColorValue");
             var colorName = color.GetOrDefault("ColorName", new FName(colorValue.Hex));
-            var displayIcon = CreateColorDisplayImage(colorValue);
+            using var displayIcon = CreateColorDisplayImage(colorValue);
             
             colorStyles.Add(new AssetColorStyleData(colorName.PlainText, richColorVar, color, displayIcon.ToWriteableBitmap()));
         }
@@ -143,7 +146,7 @@ public partial class AssetStyleInfo : ObservableObject
                 continue;
             
             var colorName = color.GetOrDefault("DisplayName", new FText(colorValue.Hex));
-            var displayIcon = CreateColorDisplayImage(colorValue);
+            using var displayIcon = CreateColorDisplayImage(colorValue);
             
             colorStyles.Add(new AssetColorStyleData(colorName.Text, inlineVar, color, displayIcon.ToWriteableBitmap(), true));
         }
@@ -171,7 +174,8 @@ public partial class AssetStyleInfo : ObservableObject
         {
             var colors = UEParse.RarityColors[(int) rarity];
             var backgroundRect = new SKRect(0, 0, bitmap.Width, bitmap.Height);
-            var backgroundPaint = new SKPaint { Shader = SkiaExtensions.RadialGradient(bitmap.Height, colors.Color1, colors.Color3) };
+            using var shader = SkiaExtensions.RadialGradient(bitmap.Height, colors.Color1, colors.Color3);
+            using var backgroundPaint = new SKPaint { Shader = shader };
             canvas.DrawRect(backgroundRect, backgroundPaint);
             canvas.DrawBitmap(iconBitmap, backgroundRect);
         }
@@ -185,7 +189,8 @@ public partial class AssetStyleInfo : ObservableObject
         using (var canvas = new SKCanvas(bitmap))
         {
             var backgroundRect = new SKRect(0, 0, bitmap.Width, bitmap.Height);
-            var backgroundPaint = new SKPaint { Shader = SKShader.CreateColor(SKColor.Parse(color.Hex)) };
+            using var shader = SKShader.CreateColor(SKColor.Parse(color.Hex));
+            using var backgroundPaint = new SKPaint { Shader = shader };
             canvas.DrawRect(backgroundRect, backgroundPaint);
         }
 

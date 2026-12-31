@@ -1,0 +1,57 @@
+#version 460 core
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+// Ultra-fast 4-mip conservative MAX Hi-Z pyramid builder:
+// Pass 0: full-res Depth32F texture (with active FBO unbound!) -> mip 0 (512x256 exact box coverage).
+// Pass 1: 4x4 conservative MAX downsample from mip N-1 -> mip N (128x64 -> 32x16 -> 8x4).
+// Only 4 dispatches total instead of 10-11, cutting barriers and bandwidth by ~4x.
+
+uniform sampler2D uDepthTex;
+layout(r32f, binding = 0) readonly uniform image2D uSrcMip;
+layout(r32f, binding = 1) writeonly uniform image2D uDstMip;
+
+uniform int uPassMode;
+uniform ivec2 uSrcSize;
+uniform ivec2 uDstSize;
+
+void main()
+{
+    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    if (dst.x >= uDstSize.x || dst.y >= uDstSize.y)
+        return;
+
+    ivec2 srcMax = uSrcSize - ivec2(1);
+    float maxD = 0.0;
+
+    if (uPassMode == 0)
+    {
+        // Exact integer coverage box [x0..x1, y0..y1] so no depth pixel can ever slip between texels.
+        int x0 = (dst.x * uSrcSize.x) / uDstSize.x;
+        int x1 = min(srcMax.x, ((dst.x + 1) * uSrcSize.x + uDstSize.x - 1) / uDstSize.x - 1);
+        int y0 = (dst.y * uSrcSize.y) / uDstSize.y;
+        int y1 = min(srcMax.y, ((dst.y + 1) * uSrcSize.y + uDstSize.y - 1) / uDstSize.y - 1);
+        for (int sy = y0; sy <= y1; sy++)
+        {
+            for (int sx = x0; sx <= x1; sx++)
+            {
+                maxD = max(maxD, texelFetch(uDepthTex, ivec2(sx, sy), 0).r);
+            }
+        }
+    }
+    else
+    {
+        int x0 = dst.x * 4;
+        int y0 = dst.y * 4;
+        int x1 = min(srcMax.x, x0 + 3);
+        int y1 = min(srcMax.y, y0 + 3);
+        for (int sy = y0; sy <= y1; sy++)
+        {
+            for (int sx = x0; sx <= x1; sx++)
+            {
+                maxD = max(maxD, imageLoad(uSrcMip, ivec2(sx, sy)).r);
+            }
+        }
+    }
+
+    imageStore(uDstMip, dst, vec4(maxD, 0.0, 0.0, 0.0));
+}

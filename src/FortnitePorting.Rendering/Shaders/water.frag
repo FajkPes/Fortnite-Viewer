@@ -5,6 +5,7 @@ in vec3 fPosition;
 
 uniform mat4 uView;
 uniform mat4 uProjection;
+uniform mat4 uViewProj;
 uniform vec3 fCameraPosition;
 uniform float uLightIntensity;
 uniform float uFogDensity;
@@ -24,6 +25,15 @@ uniform sampler2D uWaterNormalTex;
 uniform int uHasWaterFoam;
 uniform sampler2D uWaterFoamTex;
 uniform int uViewMode;
+uniform int uWaterLodTier;
+uniform float uWaterSaturation;
+uniform float uWaterBrightness;
+uniform float uWaterHueShift;
+uniform float uWaterClarity;
+uniform float uWaterFoamStrength;
+uniform int uIsSlurpWater;
+
+#include "common_atmosphere.glsl"
 
 float hash21(vec2 p)
 {
@@ -59,6 +69,9 @@ float cloudFbm(vec2 p)
 
 float linearizeDepth(float depth01)
 {
+    // Orthographic projection has uProjection[3][3] == 1.0 and linear depth01 in [near, far]!
+    if (uProjection[3][3] > 0.5)
+        return mix(uNearFar.x, uNearFar.y, depth01);
     float z = depth01 * 2.0 - 1.0;
     return (2.0 * uNearFar.x * uNearFar.y) / max(uNearFar.y + uNearFar.x - z * (uNearFar.y - uNearFar.x), 0.0001);
 }
@@ -66,60 +79,61 @@ float linearizeDepth(float depth01)
 // Multi-scale distance-attenuated UE5 water normals: crisp ripples close up, ZERO repeating grid or moire aliasing at distance!
 vec4 evalWaterSurface(vec2 p, float t, float camDist, float detailFade)
 {
-    float highFade = smoothstep(185.0, 22.0, camDist);
-    float midFade  = smoothstep(540.0, 65.0, camDist);
-    float farFade  = smoothstep(1500.0, 180.0, camDist);
+    float highFade = smoothstep(140.0, 18.0, camDist);
+    float midFade  = smoothstep(420.0, 55.0, camDist);
+    float farFade  = smoothstep(1100.0, 150.0, camDist);
 
     // Smooth low-frequency organic swell (breaks up any periodic grid in the open ocean)
     float wx = noise2D(p * 0.018 + vec2(t * 0.032, -t * 0.025)) - 0.5;
     float wz = noise2D(p * 0.018 + vec2(19.3 - t * 0.025, 41.7 + t * 0.032)) - 0.5;
-    vec2 pw = p + vec2(wx, wz) * 11.0;
+    vec2 pw = p + vec2(wx, wz) * 14.0;
 
+    // Gentle non-corrugated swell waves (softer ripples eliminate harsh zebra striping)
+    float sineScale = (uHasWaterNormal != 0) ? 0.18 : 0.72;
     const vec2 d1 = vec2( 0.86,  0.51);
     const vec2 d2 = vec2(-0.42,  0.91);
     const vec2 d3 = vec2( 0.28, -0.96);
-    float ph1 = dot(pw, d1) * 0.13 + t * 0.65;
-    float ph2 = dot(pw, d2) * 0.24 - t * 0.55;
-    float ph3 = dot(pw, d3) * 0.46 + t * 0.85;
+    float ph1 = dot(pw, d1) * 0.08 + t * 0.52;
+    float ph2 = dot(pw, d2) * 0.14 - t * 0.42;
+    float ph3 = dot(pw, d3) * 0.24 + t * 0.58;
 
-    float farSwell = 0.14 + 0.86 * farFade;
-    vec2 grad = d1 * (cos(ph1) * 0.020 * farSwell)
-              + d2 * (cos(ph2) * 0.015 * (0.20 + 0.80 * midFade))
-              + d3 * (cos(ph3) * 0.012 * highFade);
+    float farSwell = 0.10 + 0.90 * farFade;
+    vec2 grad = (d1 * (cos(ph1) * 0.011 * farSwell)
+              +  d2 * (cos(ph2) * 0.008 * (0.18 + 0.82 * midFade))
+              +  d3 * (cos(ph3) * 0.004 * highFade)) * sineScale;
     float crest = (sin(ph1) * 0.45 + sin(ph2) * 0.35 + sin(ph3) * 0.20) * 0.5 + 0.5;
     float heightTex = crest;
 
     if (uHasWaterNormal != 0)
     {
-        // Authentic UE5 T_Water_TilingNormal_With_Height_02_Softened:
-        // 3 irrational-ratio rotated scales that smoothly hand off with distance -> zero visible repetition & zero shimmer!
-        vec2 uvBroad = (mat2( 0.7986,  0.6018, -0.6018,  0.7986) * p) * 0.011 + vec2(t * 0.010, -t * 0.008);
+        // Silky softened UE5 water normals: avoids harsh corrugated stripes while preserving crisp sunlight sparkle
+        vec2 uvBroad = (mat2( 0.7986,  0.6018, -0.6018,  0.7986) * pw) * 0.009 + vec2(t * 0.008, -t * 0.006);
         vec4 sBroad = texture(uWaterNormalTex, uvBroad);
         vec2 nBroad = sBroad.rg * 2.0 - 1.0;
-        vec2 texGrad = nBroad * (0.048 * (0.35 + 0.65 * farFade));
+        vec2 texGrad = nBroad * (0.018 * (0.35 + 0.65 * farFade));
         float hAccum = sBroad.b;
         float hW = 1.0;
 
-        if (midFade > 0.01)
+        if (midFade > 0.01 && uWaterLodTier == 0)
         {
-            vec2 uv2 = (mat2(0.80, -0.60, 0.60, 0.80) * p) * 0.031 + vec2(-t * 0.021, t * 0.032);
+            vec2 uv2 = (mat2(0.80, -0.60, 0.60, 0.80) * (p + vec2(wz, wx) * 6.0)) * 0.020 + vec2(-t * 0.015, t * 0.021);
             vec4 s2 = texture(uWaterNormalTex, uv2);
             vec2 n2 = s2.rg * 2.0 - 1.0;
-            texGrad += n2 * (0.068 * midFade);
+            texGrad += n2 * (0.020 * midFade);
             hAccum += s2.b * midFade;
             hW += midFade;
         }
-        if (highFade > 0.01)
+        if (highFade > 0.01 && uWaterLodTier == 0)
         {
-            vec2 uv1 = p * 0.068 + vec2(t * 0.038, t * 0.024);
+            vec2 uv1 = (mat2(0.94, 0.34, -0.34, 0.94) * (p + vec2(wx, -wz) * 3.5)) * 0.038 + vec2(t * 0.022, t * 0.016);
             vec4 s1 = texture(uWaterNormalTex, uv1);
             vec2 n1 = s1.rg * 2.0 - 1.0;
-            texGrad += n1 * (0.105 * highFade);
+            texGrad += n1 * (0.024 * highFade);
             hAccum += s1.b * highFade;
             hW += highFade;
         }
         grad += texGrad;
-        heightTex = clamp(mix(crest, hAccum / hW, 0.55), 0.0, 1.0);
+        heightTex = clamp(mix(crest, hAccum / hW, 0.62), 0.0, 1.0);
     }
     else if (detailFade > 0.02)
     {
@@ -134,50 +148,43 @@ vec4 evalWaterSurface(vec2 p, float t, float camDist, float detailFade)
     return vec4(N, heightTex);
 }
 
-vec3 sampleWaterSkyReflection(vec3 R, vec3 L_sun)
+vec3 sampleWaterSkyReflection(vec3 R, vec3 L_sun, float camDist)
 {
-    float upT = clamp(R.y, 0.0, 1.0);
-    vec3 zenithCol  = vec3(0.14, 0.44, 0.90);
-    vec3 midSkyCol  = vec3(0.38, 0.70, 0.97);
-    vec3 horizonCol = vec3(0.76, 0.90, 1.00);
-    vec3 sky = mix(horizonCol, midSkyCol, smoothstep(0.0, 0.24, upT));
-    sky = mix(sky, zenithCol, smoothstep(0.18, 0.85, upT));
-
-    float sunDot = max(dot(R, L_sun), 0.0);
-    sky += vec3(1.00, 0.92, 0.76) * pow(sunDot, 12.0) * 0.35;
-    sky += vec3(1.00, 0.97, 0.88) * pow(sunDot, 96.0) * 0.65;
-
-    if (uEnableSkyClouds != 0 && uCloudDensity > 0.01 && R.y > 0.015)
+    if (camDist > 750.0)
+        return evaluateUe5SkyGradient(R);
+    vec3 skyOnly = evaluateUe5SkyColor(R);
+    if (uEnableSkyClouds != 0 && uWaterLodTier == 0 && camDist < 260.0)
     {
-        float horizonFade = smoothstep(0.015, 0.18, R.y);
-        vec2 skyUV = R.xz / (R.y + 0.18);
-        vec2 drift = vec2(uWaterTime * 0.008, uWaterTime * 0.004);
-        float cBase = cloudFbm(skyUV * 0.55 + drift);
-        float cThr = mix(0.66, 0.24, clamp(uCloudDensity * 0.34, 0.0, 1.0));
-        float density = smoothstep(cThr, cThr + 0.26, cBase) * horizonFade * clamp(uCloudDensity * 0.85, 0.0, 1.35);
-        vec3 cloudCol = mix(vec3(0.92, 0.96, 1.00), vec3(1.00, 0.99, 0.96), pow(sunDot, 2.0));
-        sky = mix(sky, cloudCol, clamp(density * 0.85, 0.0, 0.92));
+        float cloudFade = 1.0 - smoothstep(160.0, 260.0, camDist);
+        return mix(skyOnly, evaluateUe5CloudsAndSky(R, uCloudDensity, uWaterTime, uFogColor, false), cloudFade);
     }
-    return sky;
+    return skyOnly;
 }
 
 // Real World-Space Adaptive Raymarched Screen-Space Reflections (SSR) + Binary Search Refinement
 vec4 traceWaterSSR(vec3 startPos, vec3 R, float camDist)
 {
-    // Slightly dither initial step per pixel so distant reflections have zero stair-stepping banding
-    float jitter = hash21(gl_FragCoord.xy + fract(uWaterTime * 7.0));
-    float stepSize = clamp(camDist * 0.014, 0.45, 7.5);
-    float t = stepSize * (0.45 + 0.55 * jitter);
+    // Interleaved Gradient Noise (IGN) dither eliminates all horizontal raymarch stepping bands cleanly!
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float stepSize = clamp(camDist * 0.018, 0.45, 7.5);
+    float t = stepSize * (0.25 + 0.75 * jitter);
     float prevT = 0.0;
 
     bool hit = false;
     vec2 hitUV = vec2(0.0);
     float hitT = 0.0;
 
-    for (int i = 0; i < 28; i++)
+    // Precompute linear clip-space ray start & dir (2 mat4 multiplies instead of 14 per pixel!)
+    vec4 startClip = vec4(startPos, 1.0) * uViewProj;
+    vec4 dirClip = vec4(R, 0.0) * uViewProj;
+    float inv2NF = 1.0 / max(2.0 * uNearFar.x * uNearFar.y, 1e-5);
+    float linA = (uNearFar.y + uNearFar.x) * inv2NF;
+    float linB = (uNearFar.y - uNearFar.x) * inv2NF;
+    float bestSceneRaw = 1.0;
+
+    for (int i = 0; i < 10; i++)
     {
-        vec3 pRay = startPos + R * t;
-        vec4 clip = vec4(pRay, 1.0) * uView * uProjection;
+        vec4 clip = startClip + dirClip * t;
         if (clip.w <= 0.1)
             break;
 
@@ -187,31 +194,36 @@ vec4 traceWaterSSR(vec3 startPos, vec3 R, float camDist)
             break;
 
         float sceneDepthRaw = texture(uSceneDepthTex, uv).r;
-        if (sceneDepthRaw < 0.99985)
+        if (sceneDepthRaw < 0.999999)
         {
-            float rayDepth = linearizeDepth(ndc.z * 0.5 + 0.5);
-            float sceneDepth = linearizeDepth(sceneDepthRaw);
+            float rayInvZ = max(linA - ndc.z * linB, 1e-6);
+            float sceneInvZ = max(linA - (sceneDepthRaw * 2.0 - 1.0) * linB, 1e-6);
+            float rayDepth = 1.0 / rayInvZ;
+            float sceneDepth = 1.0 / sceneInvZ;
             float diff = rayDepth - sceneDepth;
-            float thickness = max(stepSize * 2.4, rayDepth * 0.048);
+            float thickness = max(stepSize * 2.6, rayDepth * 0.055);
 
             if (diff > 0.0 && diff < thickness)
             {
-                // 4-step binary search refines the exact surface hit point!
+                // 2-step binary search refines the exact surface hit point using division-free invZ comparison!
                 float lo = prevT;
                 float hi = t;
                 vec2 bestUV = uv;
-                for (int b = 0; b < 4; b++)
+                bestSceneRaw = sceneDepthRaw;
+                for (int b = 0; b < 2; b++)
                 {
                     float mid = 0.5 * (lo + hi);
-                    vec4 midClip = vec4(startPos + R * mid, 1.0) * uView * uProjection;
+                    vec4 midClip = startClip + dirClip * mid;
                     vec3 midNdc = midClip.xyz / max(midClip.w, 0.001);
                     vec2 midUV = midNdc.xy * 0.5 + 0.5;
-                    float midScene = linearizeDepth(texture(uSceneDepthTex, clamp(midUV, 0.001, 0.999)).r);
-                    float midRay = linearizeDepth(midNdc.z * 0.5 + 0.5);
-                    if (midRay > midScene)
+                    float midSceneRaw = texture(uSceneDepthTex, clamp(midUV, 0.001, 0.999)).r;
+                    float midInvRay = linA - midNdc.z * linB;
+                    float midInvScene = linA - (midSceneRaw * 2.0 - 1.0) * linB;
+                    if (midInvRay < midInvScene)
                     {
                         hi = mid;
                         bestUV = midUV;
+                        bestSceneRaw = midSceneRaw;
                     }
                     else
                     {
@@ -227,14 +239,10 @@ vec4 traceWaterSSR(vec3 startPos, vec3 R, float camDist)
 
         prevT = t;
         t += stepSize;
-        stepSize *= 1.14;
+        stepSize *= 1.30;
     }
 
-    if (!hit)
-        return vec4(0.0);
-
-    // Reject hits that landed on sky background after refinement
-    if (texture(uSceneDepthTex, hitUV).r >= 0.99985)
+    if (!hit || bestSceneRaw >= 0.999999)
         return vec4(0.0);
 
     vec3 reflCol = texture(uSceneColorTex, hitUV).rgb;
@@ -248,23 +256,100 @@ vec4 traceWaterSSR(vec3 startPos, vec3 R, float camDist)
     return vec4(reflCol, confidence);
 }
 
+vec3 rotateWaterHue(vec3 col, float turns)
+{
+    if (abs(turns) < 0.001) return col;
+    float angle = turns * 6.2831853;
+    const vec3 k = vec3(0.57735027);
+    float c = cos(angle);
+    return clamp(col * c + cross(k, col) * sin(angle) + k * dot(k, col) * (1.0 - c), 0.0, 1.5);
+}
+
 void main()
 {
+    if (uViewMode == 3) {
+        FragColor = vec4(0.24, 0.76, 0.96, 1.0);
+        return;
+    }
     if (uViewMode == 7) {
         FragColor = vec4(0.0625, 0.0, 0.0, 1.0);
         return;
     }
+    if (uViewMode == 8 || uViewMode == 13) {
+        vec3 wCol = (uWaterLodTier == 0) ? vec3(0.08, 0.92, 0.96)
+                  : (uWaterLodTier == 1) ? vec3(0.16, 0.88, 0.34)
+                  : (uWaterLodTier == 2) ? vec3(0.98, 0.68, 0.12)
+                  :                        vec3(0.92, 0.18, 0.88);
+        // Subtle world-space grid line so individual water quads/tiers read unmistakably!
+        vec2 g = abs(fract(fPosition.xz * 0.01) - 0.5);
+        float line = smoothstep(0.47, 0.495, max(g.x, g.y));
+        FragColor = vec4(mix(wCol, vec3(1.0), line * 0.35), 1.0);
+        return;
+    }
+    if (uViewMode == 12 || uViewMode == 14) {
+        FragColor = vec4(0.10, 0.14, 0.20, 0.72);
+        return;
+    }
+    if (uViewMode == 15) {
+        FragColor = vec4(0.10, 0.82, 0.32, 0.90);
+        return;
+    }
+    if (uViewMode == 16) {
+        FragColor = vec4(0.12, 0.15, 0.19, 0.90);
+        return;
+    }
 
+    bool isOrtho = (uProjection[3][3] > 0.5);
     vec2 p = fPosition.xz;
-    float camDist = length(fCameraPosition - fPosition);
+    float radialDist = length(p);
+    // Exact outer-ocean early-out: >= 7360m is always alpha < 0.01 (discarded) and >= 4400m is 100% sky horizon!
+    if (radialDist >= 7360.0)
+        discard;
+
+    float camDist = isOrtho ? abs(fCameraPosition.y - fPosition.y) : length(fCameraPosition - fPosition);
+    vec3 exactSkyHorizon = ((uEnableSkyClouds != 0) ? uAtmSkyHorizon.rgb : uFogColor) * max(uLightIntensity, 0.20);
+    if (max(camDist, radialDist) >= 4400.0)
+    {
+        float farAlpha = 1.0 - smoothstep(4600.0, 7400.0, radialDist);
+        if (farAlpha < 0.01) discard;
+        FragColor = vec4(atmHdrFromLegacySrgb(exactSkyHorizon), farAlpha);
+        return;
+    }
+
     float detailFade = 1.0 / (1.0 + camDist * 0.0065);
 
     vec4 surf = evalWaterSurface(p, uWaterTime, camDist, detailFade);
     vec3 N = surf.xyz;
     float waveH = surf.w;
 
-    vec3 V = normalize(fCameraPosition - fPosition);
-    vec3 L_sun = normalize(vec3(0.55, 0.78, 0.45));
+    vec3 V = isOrtho ? vec3(0.0, 1.0, 0.0) : normalize(fCameraPosition - fPosition);
+    vec3 L_sun = getAtmosphereSunDir();
+
+    // Underwater view looking up at the surface: clean Snell's Window + smooth TIR (unified fog/overlay/vignette runs in fxaa.frag!)
+    if (!isOrtho && fCameraPosition.y < fPosition.y - 0.04)
+    {
+        float nightU = getAtmosphereNightFactor();
+        vec3 N_down = normalize(vec3(-N.x, -abs(N.y), -N.z));
+        vec3 rayUp = -V;
+        float upCos = clamp(dot(rayUp, vec3(0.0, 1.0, 0.0)) + N_down.x * 0.05 + N_down.z * 0.05, 0.0, 1.0);
+        float snell = smoothstep(0.58, 0.72, upCos);
+        vec3 refrSkyDir = normalize(vec3(rayUp.x + N_down.x * 0.07, max(rayUp.y, 0.08), rayUp.z + N_down.z * 0.07));
+        vec3 skyClean = evaluateUe5SkyColor(refrSkyDir) * mix(1.06, 0.34, nightU);
+        float sunDisk = pow(max(dot(refrSkyDir, L_sun), 0.0), 28.0) * mix(0.95, 0.18, nightU);
+        vec3 snellCol = mix(skyClean, vec3(0.42, 0.84, 0.96), 0.22) + mix(vec3(1.0, 0.96, 0.86), uAtmSunColor.rgb, 0.45) * sunDisk;
+
+        vec3 tirShallow = (uIsSlurpWater != 0) ? vec3(0.06, 0.74, 0.88) : vec3(0.05, 0.48, 0.68);
+        vec3 tirDeep    = (uIsSlurpWater != 0) ? vec3(0.02, 0.32, 0.56) : vec3(0.01, 0.20, 0.38);
+        float rippleGlint = pow(max(dot(reflect(-rayUp, N_down), L_sun), 0.0), 20.0) * detailFade * mix(0.32, 0.08, nightU);
+        vec3 tirCol = mix(tirDeep, tirShallow, smoothstep(0.0, 0.62, upCos)) * mix(1.0, 0.36, nightU)
+                    + vec3(0.35, 0.78, 0.90) * rippleGlint;
+
+        vec3 underCol = mix(tirCol, snellCol, snell) * max(uLightIntensity, 0.20);
+        float alphaU = clamp(mix(0.88, 0.52, snell), 0.45, 0.92);
+        FragColor = vec4(atmHdrFromLegacySrgb(underCol), alphaU);
+        return;
+    }
+
     vec3 H = normalize(V + L_sun);
 
     // Calmer normal for reflections keeps islands, trees & buildings crisp and recognizable on the water!
@@ -273,7 +358,7 @@ void main()
     vec3 R_sky = R;
     R_sky.y = max(R_sky.y, 0.01);
 
-    float NdotV = max(dot(N, V), 0.001);
+    float NdotV = clamp(dot(N, V), 0.001, 1.0);
     float schlick = 0.04 + 0.96 * pow(1.0 - NdotV, 4.2);
 
     // Real depth buffer reading for shallow turquoise refraction & shoreline foam!
@@ -281,64 +366,82 @@ void main()
     float verticalDepth = 18.0;
     vec3 refractedBg = vec3(0.03, 0.34, 0.56);
     bool hasDepth = (uHasSsr != 0);
+    float clarityScale = 1.0 / clamp(uWaterClarity, 0.20, 3.0);
+    bool hasRefractSample = false;
 
     if (hasDepth)
     {
         float waterLin = linearizeDepth(gl_FragCoord.z);
         float sceneRaw = texture(uSceneDepthTex, screenUV).r;
-        float sceneLin = (sceneRaw >= 0.99985) ? (waterLin + 40.0) : linearizeDepth(sceneRaw);
+        float sceneLin = (sceneRaw >= 0.999999) ? (waterLin + 40.0) : linearizeDepth(sceneRaw);
         float rayDepth = max(sceneLin - waterLin, 0.0);
         // True vertical depth below water surface (works accurately both top-down and grazing)
         verticalDepth = rayDepth * clamp(abs(V.y), 0.28, 1.0);
 
-        // Screen-space refracted seabed sample (guarded so foreground objects never bleed into water!)
-        float refractAmp = 0.016 * clamp(verticalDepth * 0.35, 0.0, 1.0) * detailFade;
-        vec2 refractUV = clamp(screenUV + N.xz * refractAmp, vec2(0.002), vec2(0.998));
-        float refrRaw = texture(uSceneDepthTex, refractUV).r;
-        float refrLin = (refrRaw >= 0.99985) ? (waterLin + 40.0) : linearizeDepth(refrRaw);
-        vec2 validRefractUV = (refrLin >= waterLin - 0.10) ? refractUV : screenUV;
-        refractedBg = texture(uSceneColorTex, validRefractUV).rgb;
+        // Skip dead dependent-UV refraction taps on deep/distant ocean where transmittance < 1.5%!
+        if (uWaterLodTier < 2 && sceneRaw < 0.999999 && verticalDepth * clarityScale < 10.0)
+        {
+            float refractAmp = 0.016 * clamp(verticalDepth * 0.35, 0.0, 1.0) * detailFade;
+            vec2 refractUV = clamp(screenUV + N.xz * refractAmp, vec2(0.002), vec2(0.998));
+            float refrRaw = texture(uSceneDepthTex, refractUV).r;
+            float refrLin = (refrRaw >= 0.999999) ? (waterLin + 40.0) : linearizeDepth(refrRaw);
+            vec2 validRefractUV = (refrLin >= waterLin - 0.10) ? refractUV : screenUV;
+            refractedBg = atmSrgbFromHdr(texture(uSceneColorTex, validRefractUV).rgb);
+            hasRefractSample = true;
+        }
     }
 
-    // Authentic Fortnite Chapter 5/6 SingleLayerWater stylized color absorption (shallow turquoise -> rich ocean sapphire)
-    // Saturate cleanly by ~9m depth so the outer edge of the ALandscapeProxy seabed blends 100% seamlessly into open ocean!
-    vec3 shallowCol = vec3(0.11, 0.78, 0.78);
-    vec3 midCol     = vec3(0.04, 0.52, 0.76);
-    vec3 deepCol    = vec3(0.02, 0.25, 0.50);
+    // Authentic Fortnite Chapter 8 SingleLayerWater absorption (vibrant turquoise shallows -> rich sapphire ocean, plus glowing Slurp rivers!)
+    float night = getAtmosphereNightFactor();
+    vec3 shallowCol = rotateWaterHue((uIsSlurpWater != 0) ? vec3(0.08, 0.96, 0.98) : vec3(0.09, 0.80, 0.82), uWaterHueShift);
+    vec3 midCol     = rotateWaterHue((uIsSlurpWater != 0) ? vec3(0.04, 0.78, 0.95) : vec3(0.02, 0.44, 0.74), uWaterHueShift);
+    vec3 deepCol    = rotateWaterHue((uIsSlurpWater != 0) ? vec3(0.02, 0.46, 0.76) : vec3(0.01, 0.16, 0.42), uWaterHueShift);
+    float todDarken = mix(1.0, (uIsSlurpWater != 0) ? 0.78 : 0.32, night);
+    shallowCol *= todDarken;
+    midCol *= todDarken;
+    deepCol *= todDarken;
 
-    float midT  = 1.0 - exp(-verticalDepth * 0.42);
-    float deepT = 1.0 - exp(-verticalDepth * 0.22);
+    float midExp = exp(-verticalDepth * 0.42 * clarityScale);
+    float midT  = 1.0 - midExp;
+    float deepT = 1.0 - exp(-verticalDepth * 0.22 * clarityScale);
     vec3 waterTint = mix(shallowCol, midCol, clamp(midT, 0.0, 1.0));
     waterTint = mix(waterTint, deepCol, clamp(deepT, 0.0, 1.0));
 
     // Subsurface turquoise glow through sunlit wave crests
-    float sss = pow(max(dot(V, normalize(-L_sun + N * 0.45)), 0.0), 3.0) * (0.45 + 0.55 * waveH);
-    waterTint += vec3(0.08, 0.65, 0.72) * sss * 0.38;
+    float sssBase = max(dot(V, normalize(-L_sun + N * 0.45)), 0.0);
+    float sss = (sssBase * sssBase * sssBase) * (0.45 + 0.55 * waveH);
+    waterTint += rotateWaterHue(vec3(0.08, 0.65, 0.72), uWaterHueShift) * sss * 0.38;
+
+    float wSat = clamp(uWaterSaturation, 0.0, 2.2);
+    float wBri = clamp(uWaterBrightness, 0.25, 2.2);
+    float wLuma = dot(waterTint, vec3(0.299, 0.587, 0.114));
+    waterTint = clamp(mix(vec3(wLuma), waterTint, wSat) * wBri, 0.0, 1.5);
 
     // Subtle sunlit underwater caustics in shallow water (< 4.5m)
     vec3 waterBody = waterTint;
-    if (hasDepth)
+    if (hasRefractSample)
     {
-        float transmit = exp(-verticalDepth * 0.42);
-        float causticMask = exp(-verticalDepth * 0.48) * detailFade;
+        float transmit = midExp;
+        float causticMask = exp(-verticalDepth * 0.48 * clarityScale) * detailFade;
         float caustic = smoothstep(0.54, 0.90, waveH) * causticMask * 0.28;
-        vec3 litSeabed = refractedBg * mix(vec3(1.0), vec3(0.68, 0.96, 0.98), clamp(verticalDepth * 0.25, 0.0, 0.75))
+        vec3 litSeabed = refractedBg * mix(vec3(1.0), vec3(0.68, 0.96, 0.98), clamp(verticalDepth * 0.25 * clarityScale, 0.0, 0.75))
                        + vec3(0.18, 0.42, 0.44) * caustic;
         waterBody = mix(waterTint, litSeabed, clamp(transmit * 0.86, 0.0, 0.88));
     }
 
     // Sky + Clouds reflection + True Screen-Space World Reflections (SSR)!
-    vec3 skyReflect = sampleWaterSkyReflection(R_sky, L_sun);
+    vec3 skyReflect = sampleWaterSkyReflection(R_sky, L_sun, camDist);
     vec3 envReflect = skyReflect;
     float ssrBoost = 0.0;
 
-    if (hasDepth && uEnableSsr != 0 && R.y > -0.15)
+    if (hasDepth && !isOrtho && uEnableSsr != 0 && uWaterLodTier < 2 && R.y > -0.05 && NdotV < 0.96 && camDist < 155.0)
     {
+        float ssrDistFade = 1.0 - smoothstep(105.0, 155.0, camDist);
         vec4 ssr = traceWaterSSR(fPosition + vec3(0.0, 0.08, 0.0), normalize(vec3(R.x, max(R.y, 0.005), R.z)), camDist);
         if (ssr.a > 0.001)
         {
-            envReflect = mix(skyReflect, ssr.rgb, ssr.a * 0.92);
-            ssrBoost = ssr.a;
+            envReflect = mix(skyReflect, atmSrgbFromHdr(ssr.rgb), ssr.a * 0.92 * ssrDistFade);
+            ssrBoost = ssr.a * ssrDistFade;
         }
     }
 
@@ -350,7 +453,15 @@ void main()
 
     vec3 waterCol = mix(waterBody, envReflect, reflectFactor);
 
-    // Stylized Fortnite Shoreline Foam Ring (from true depth buffer + real UE5 T_WaterFlow_01_Foam_Tiled!)
+    // Stylized glowing foam shimmer on Slurp/Anomaly rivers & crisp shoreline foam on ocean/lakes
+    if (uIsSlurpWater != 0)
+    {
+        float bubbleN = noise2D(p * 0.42 + vec2(uWaterTime * 0.18, -uWaterTime * 0.14));
+        float sparkleB = smoothstep(0.66, 0.92, bubbleN) * detailFade;
+        waterCol += vec3(0.10, 0.42, 0.52) * (0.35 + 0.65 * sparkleB + 0.45 * night);
+    }
+
+    vec3 sunTint = mix(vec3(1.00, 0.97, 0.88), uAtmSunColor.rgb, 0.55);
     if (hasDepth && verticalDepth < 1.85)
     {
         float foamNoise;
@@ -366,37 +477,49 @@ void main()
         }
 
         float shoreMask = 1.0 - smoothstep(0.0, 1.65, verticalDepth);
-        float contactLine = 1.0 - smoothstep(0.0, 0.32, verticalDepth);
-        float waveBands = sin(verticalDepth * 7.2 - uWaterTime * 2.3 + foamNoise * 3.6) * 0.5 + 0.5;
-        float foamPattern = smoothstep(0.46, 0.72, waveBands * shoreMask + foamNoise * 0.38 * shoreMask);
-        float foam = clamp(contactLine * 0.88 + foamPattern * 0.72, 0.0, 0.92);
-        // Keep coastline crisp from orbit without noisy shimmer
-        foam *= mix(0.68, 1.0, detailFade);
+        float contactLine = 1.0 - smoothstep(0.0, 0.28, verticalDepth);
+        float waveBands = sin(verticalDepth * 4.4 - uWaterTime * 1.9 + foamNoise * 5.2) * 0.5 + 0.5;
+        float foamPattern = smoothstep(0.50, 0.78, waveBands * shoreMask + foamNoise * 0.45 * shoreMask);
+        float foam = clamp(contactLine * 0.76 + foamPattern * 0.56, 0.0, 0.86);
+        foam *= mix(0.68, 1.0, detailFade) * clamp(uWaterFoamStrength, 0.0, 2.0);
+        foam = clamp(foam, 0.0, 0.95);
 
-        vec3 foamColor = vec3(0.92, 0.98, 1.00) * clamp(uLightIntensity, 0.65, 1.25);
+        vec3 foamBase = (uIsSlurpWater != 0) ? vec3(0.62, 0.98, 1.00) : mix(vec3(0.92, 0.97, 1.00), sunTint, 0.22);
+        vec3 foamColor = foamBase * mix(1.0, (uIsSlurpWater != 0) ? 0.85 : 0.38, night) * clamp(uLightIntensity, 0.65, 1.25);
         waterCol = mix(waterCol, foamColor, foam);
     }
 
-    // Distance-anti-aliased sun specular path (crisp sparkle close up, silky soft sheen far away -> zero pixel shimmer!)
+    // Distance-anti-aliased sun/moon specular path tinted by active Time of Day
     float NdotH = max(dot(N, H), 0.0);
     float specDistFade = smoothstep(45.0, 420.0, camDist);
-    float specExp = mix(280.0, 56.0, specDistFade);
-    float specGain = mix(1.15, 0.45, specDistFade);
-    float sparkle = pow(NdotH, specExp) * specGain + pow(NdotH, 36.0) * 0.20;
-    waterCol += vec3(1.00, 0.97, 0.88) * sparkle;
-    waterCol *= max(uLightIntensity, 0.15);
-
-    // Atmospheric horizon haze
-    if (uFogDensity > 0.000001)
+    float specExp = mix(128.0, 52.0, specDistFade);
+    float specGain = mix(0.55, 0.32, specDistFade) * mix(1.0, 0.45, night);
+    float sparkle = pow(NdotH, specExp) * specGain + pow(NdotH, 32.0) * 0.12 * (1.0 - night * 0.55);
+    float waterLight = max(uLightIntensity, 0.15);
+    if (isHdrPipelineActive())
     {
-        float fogFactor = clamp(1.0 - exp(-pow(camDist * uFogDensity, 1.45)), 0.0, 0.88);
-        vec3 atmoColor = (uEnableSkyClouds != 0) ? vec3(0.70, 0.86, 0.99) : mix(uFogColor, vec3(0.64, 0.82, 0.97), 0.45);
-        waterCol = mix(waterCol, atmoColor, fogFactor);
+        waterCol = atmHdrFromLegacySrgb(waterCol * waterLight)
+                 + atmSrgbToLinFast(sunTint) * (sparkle * 1.45 * waterLight);
+    }
+    else
+    {
+        waterCol += sunTint * sparkle;
+        waterCol *= waterLight;
     }
 
-    // With real refracted seabed already composited in waterCol, use razor-smooth shoreline feather alpha!
+    // Seamless atmospheric horizon melt: blends distant ocean 100% into exact sky.frag horizon color + outer radial fade
+    waterCol = applyUe5AtmosphereFog(waterCol, fPosition, fCameraPosition, camDist, true);
+
+    float horizonMelt = smoothstep(1450.0, 4400.0, max(camDist, radialDist));
+    waterCol = mix(waterCol, atmHdrFromLegacySrgb(exactSkyHorizon), horizonMelt);
+
+    // With real refracted seabed already composited in waterCol, use razor-smooth shoreline feather alpha
+    // plus smooth outer-horizon fade to 0.0 so the outer ring edge is completely invisible against the sky!
     float alpha = hasDepth
         ? smoothstep(0.0, 0.10, verticalDepth)
         : mix(0.62, 0.94, clamp(schlick, 0.0, 1.0));
+    alpha *= (1.0 - smoothstep(4600.0, 7400.0, radialDist));
+    if (alpha < 0.01)
+        discard;
     FragColor = vec4(waterCol, alpha);
 }

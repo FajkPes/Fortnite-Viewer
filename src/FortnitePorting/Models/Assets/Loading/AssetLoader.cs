@@ -73,6 +73,7 @@ public partial class AssetLoader : ObservableObject
         
         foreach (var item in Source.Items)
         {
+            item.IconDisplayImage?.Dispose();
             item.IconDisplayImage = null;
             item.BackgroundImage = null;
         }
@@ -145,7 +146,8 @@ public partial class AssetLoader : ObservableObject
                 EExportType.Emote,
                 EExportType.Emoticon,
                 EExportType.Spray,
-                EExportType.LoadingScreen
+                EExportType.LoadingScreen,
+                EExportType.RocketRacingVehicles
             ]
         },
         new("EMOTE")
@@ -255,10 +257,22 @@ public partial class AssetLoader : ObservableObject
 
         await UEParse.EnsureAssetRegistryLoadedAsync();
 
-        var classNameSet = new HashSet<string>(ClassNames, StringComparer.Ordinal);
-        AssetDatas = UEParse.AssetRegistry
-            .Where(data => classNameSet.Contains(data.AssetClass.Text))
-            .ToList();
+        if (UEParse.AssetRegistryByClass.Count > 0)
+        {
+            AssetDatas = new List<FPartialAssetData>();
+            foreach (var cls in ClassNames)
+            {
+                if (UEParse.AssetRegistryByClass.TryGetValue(cls, out var bucket))
+                    AssetDatas.AddRange(bucket);
+            }
+        }
+        else
+        {
+            var classNameSet = new HashSet<string>(ClassNames, StringComparer.Ordinal);
+            AssetDatas = UEParse.AssetRegistry
+                .Where(data => classNameSet.Contains(data.AssetClass.Text))
+                .ToList();
+        }
         AssetDatas.RemoveAll(data => data.AssetName.Text.EndsWith("Random", StringComparison.OrdinalIgnoreCase));
 
         AssetDatas.RemoveAll(asset => DisallowedNames.Any(name => asset.PackageName.Text.Contains(name, StringComparison.OrdinalIgnoreCase)));
@@ -282,7 +296,8 @@ public partial class AssetLoader : ObservableObject
             async (asset, ct) =>
             {
                 if (token.IsCancellationRequested) return;
-                await WaitIfPausedAsync();
+                await WaitIfPausedAsync(token);
+                if (token.IsCancellationRequested) return;
                 try
                 {
                     await LoadAsset(asset);
@@ -300,7 +315,8 @@ public partial class AssetLoader : ObservableObject
         foreach (var manualAsset in manuallyDefinedAssets)
         {
             if (token.IsCancellationRequested) break;
-            await WaitIfPausedAsync();
+            await WaitIfPausedAsync(token);
+            if (token.IsCancellationRequested) break;
             try
             {
                 await LoadAsset(manualAsset);
@@ -316,7 +332,8 @@ public partial class AssetLoader : ObservableObject
         foreach (var customAsset in CustomAssets)
         {
             if (token.IsCancellationRequested) break;
-            await WaitIfPausedAsync();
+            await WaitIfPausedAsync(token);
+            if (token.IsCancellationRequested) break;
             try
             {
                 await LoadAsset(customAsset);
@@ -447,12 +464,16 @@ public partial class AssetLoader : ObservableObject
     }
     
     
-    private async Task WaitIfPausedAsync()
+    private async Task WaitIfPausedAsync(CancellationToken ct = default)
     {
         if (IsPaused)
         {
-            await _pauseSemaphore.WaitAsync();
-            _pauseSemaphore.Release();
+            try
+            {
+                await _pauseSemaphore.WaitAsync(ct);
+                _pauseSemaphore.Release();
+            }
+            catch (OperationCanceledException) { }
         }
     }
 

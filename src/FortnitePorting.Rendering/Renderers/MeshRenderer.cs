@@ -68,6 +68,46 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
         _vertexAttributes = null;
     }
 
+    internal unsafe bool TryReadBackBuffers(out float[] vertices, out uint[] indices)
+    {
+        if (Vertices.Length > 0 && Indices.Length > 0)
+        {
+            vertices = Vertices;
+            indices = Indices;
+            return true;
+        }
+        if (VertexBuffer is null || IndexBuffer is null || VertexBuffer.Handle == 0 || IndexBuffer.Handle == 0)
+        {
+            vertices = [];
+            indices = [];
+            return false;
+        }
+
+        Span<int> tmp = stackalloc int[1];
+        VertexBuffer.Bind();
+        GL.GetBufferParameteri(BufferTarget.ArrayBuffer, BufferPName.BufferSize, tmp);
+        var vBytes = tmp[0];
+        IndexBuffer.Bind();
+        GL.GetBufferParameteri(BufferTarget.ElementArrayBuffer, BufferPName.BufferSize, tmp);
+        var iBytes = tmp[0];
+        if (vBytes <= 0 || iBytes <= 0)
+        {
+            vertices = [];
+            indices = [];
+            return false;
+        }
+
+        vertices = new float[vBytes / sizeof(float)];
+        indices = new uint[iBytes / sizeof(uint)];
+        fixed (float* vp = vertices)
+            GL.GetBufferSubData(BufferTarget.ArrayBuffer, 0, vBytes, vp);
+        fixed (uint* ip = indices)
+            GL.GetBufferSubData(BufferTarget.ElementArrayBuffer, 0, iBytes, ip);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        GL.BindBuffer(BufferTarget.ElementArrayBuffer, 0);
+        return true;
+    }
+
     public static Matrix4 CachedViewMatrix;
     public static Matrix4 CachedProjectionMatrix;
     public static int ActiveFrameId;
@@ -99,13 +139,24 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
             Shader.SetUniform("specular2", 10);
             Shader.SetUniform("specular3", 11);
             Shader.SetUniform("opacityMask", 12);
-            Shader.SetMatrix4("uView", ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix());
-            Shader.SetMatrix4("uProjection", ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix());
+            Shader.SetUniform("emissive0", 16);
+            Shader.SetUniform("matMask0", 17);
+            var viewMat = ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix();
+            var projMat = ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix();
+            Shader.SetMatrix4("uView", viewMat);
+            Shader.SetMatrix4("uProjection", projMat);
+            Shader.SetMatrix4("uViewProj", viewMat * projMat);
             Shader.SetUniform3("fCameraDirection", camera.Forward);
             Shader.SetUniform3("fCameraPosition", camera.WorldPosition);
             Shader.SetUniform("uViewMode", (int) settings.ViewMode);
             Shader.SetUniform("uUseTextures", settings.UseTextures ? 1 : 0);
             Shader.SetUniform("uUseNormalMaps", settings.UseNormalMaps ? 1 : 0);
+            Shader.SetUniform("uTextureAoStrength", settings.EnableTextureAo ? settings.TextureAoStrength : 0.0f);
+            Shader.SetUniform("uCavityStrength", settings.CavityStrength);
+            Shader.SetUniform("uSkinBoostStrength", settings.SkinBoostStrength);
+            Shader.SetUniform("uSubsurfaceStrength", settings.EnableSubsurface ? settings.SubsurfaceStrength : 0.0f);
+            Shader.SetUniform("uSkinSoftness", settings.SkinSoftness);
+            Shader.SetUniform("uEnableCharGloss", settings.EnableCharacterGloss ? 1 : 0);
             Shader.SetUniform("uTextureMipMode", settings.TextureMipMode);
             Shader.SetUniform("uEnableSubsurface", settings.EnableSubsurface ? 1 : 0);
             Shader.SetUniform("uEnableCelShading", settings.EnableCelShading ? 1 : 0);
@@ -114,6 +165,19 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
             Shader.SetUniform("uEnableAlphaMask", settings.EnableAlphaMask ? 1 : 0);
             Shader.SetUniform("uLightIntensity", settings.LightIntensity);
             Shader.SetUniform("uSceneSaturation", settings.SceneSaturation);
+            Shader.SetUniform("uCustomEnvActive", settings.UseCustomEnvLighting ? 1 : 0);
+            if (settings.UseCustomEnvLighting)
+            {
+                Shader.SetUniform3("uCustomEnvSkyTop", settings.CustomEnvSkyTop);
+                Shader.SetUniform3("uCustomEnvSkyHorizon", settings.CustomEnvSkyHorizon);
+                Shader.SetUniform3("uCustomEnvGroundBounce", settings.CustomEnvGroundBounce);
+                Shader.SetUniform3("uCustomEnvKeyColor", settings.CustomEnvKeyColor);
+                Shader.SetUniform3("uCustomEnvFillColor", settings.CustomEnvFillColor);
+                Shader.SetUniform3("uCustomEnvRimColor", settings.CustomEnvRimColor);
+                Shader.SetUniform("uCustomShadowLift", settings.CustomShadowLift);
+            }
+            Scene.UploadLobbyLights(Shader, settings);
+        Scene.UploadEnvPanorama(Shader, settings);
             Shader.SetUniform("uFogDensity", settings.EnableFog ? settings.FogDensity : 0.0f);
             Shader.SetUniform3("uFogColor", settings.BackgroundColor);
             Shader.SetUniform("uIsWorldScene", settings.IsWorldScene ? 1 : 0);
@@ -142,6 +206,8 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
                 Shader.SetMatrix4("uLightSpaceMatrix", shadowMap!.LightSpaceMatrix);
                 Shader.SetMatrix4("uLightSpaceMatrixFar", shadowMap.FarLightSpaceMatrix);
                 Shader.SetUniform("uShadowMap", ShadowMap.ShadowTextureUnitIndex);
+                Shader.SetUniform("uHasFarShadow", shadowMap.HasFarCascade ? 1 : 0);
+                Shader.SetUniform("uShadowFarDist", shadowMap.ActiveFarShadowDistance);
             }
 
             var hasWaterNorm = Scene.ActiveWaterNormalTexture is not null;
@@ -149,14 +215,30 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
             if (hasWaterNorm)
                 Shader.SetUniform("uWaterNormalTex", Scene.WaterNormalTextureUnitIndex);
 
-            var hasRvt = settings.IsWorldScene && Scene.ActiveRvtTexture is not null;
+            var hasPlanarRefl = Scene.ActivePlanarReflTex != 0;
+            Shader.SetUniform("uHasPlanarRefl", hasPlanarRefl ? 1 : 0);
+            Shader.SetUniform("uPlanarReflTex", Scene.PlanarReflTextureUnitIndex);
+            if (hasPlanarRefl)
+                Shader.SetMatrix4("uPlanarReflVP", Scene.ActivePlanarReflVP);
+
+            var hasBakedRvt = settings.IsWorldScene && Scene.BakedRvtTextureHandle != 0 && Scene.BakedRvtBounds.Z > 0f;
+            var hasRvt = hasBakedRvt || (settings.IsWorldScene && Scene.ActiveIsDelilahMap && Scene.ActiveRvtTexture is not null);
             var rvtOn = settings.EnableRvtTerrainBlend && hasRvt;
             Shader.SetUniform("uEnableRvtBlend", rvtOn ? 1 : 0);
-            if (hasRvt)
+            if (hasBakedRvt)
             {
                 Shader.SetUniform("uRvtMap", Scene.RvtTextureUnitIndex);
-                Shader.SetUniform4("uRvtParams", Scene.ActiveRvtParams);
-                Shader.SetUniform("uRvtRotateGrid", Scene.ActiveRvtRotateGrid ? 1 : 0);
+                Shader.SetUniform4("uRvtParams", Scene.BakedRvtBounds);
+                Shader.SetUniform("uRvtRotateGrid", 1); // 1 = universal Baked World-Space RVT mode!
+                Shader.SetUniform("uRvtTerrainBrightness", settings.TerrainBrightness);
+                Shader.SetUniform("uRvtTerrainSaturation", settings.TerrainSaturation);
+                Shader.SetUniform("uRvtGrassBrightness", settings.TerrainGrassBrightness);
+            }
+            else if (hasRvt)
+            {
+                Shader.SetUniform("uRvtMap", Scene.RvtTextureUnitIndex);
+                Shader.SetUniform4("uRvtParams", Vector4.Zero);
+                Shader.SetUniform("uRvtRotateGrid", 0);
                 Shader.SetUniform("uRvtTerrainBrightness", settings.TerrainBrightness);
                 Shader.SetUniform("uRvtTerrainSaturation", settings.TerrainSaturation);
                 Shader.SetUniform("uRvtGrassBrightness", settings.TerrainGrassBrightness);
@@ -164,6 +246,7 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
             else
             {
                 Shader.SetUniform4("uRvtParams", Vector4.Zero);
+                Shader.SetUniform("uRvtRotateGrid", 0);
             }
         }
     }
@@ -183,6 +266,7 @@ public class MeshRenderer(ShaderProgram shaderProgram) : Renderable
     {
         if (IndexCount == 0 || VertexArray is null) return;
         shadowShader.SetUniform("uInstanced", 0);
+        shadowShader.SetUniform("uSkinned", 0);
         shadowShader.SetMatrix4("uTransform", Component.WorldMatrix);
         shadowShader.SetUniform("uAlphaMask", 0);
         VertexArray.Bind();

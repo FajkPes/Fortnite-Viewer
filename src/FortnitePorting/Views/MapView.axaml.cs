@@ -91,22 +91,21 @@ public partial class MapView : ViewBase<MapViewModel>
         await map.CopyID();
     }
 
+    private const double MinMapZoom = 0.60;
+    private const double MaxMapZoom = 12.0;
+
     private void OnScrollWheel(object? sender, PointerWheelEventArgs e)
     {
         if (sender is not Control control) return;
 
-        var scaleFactor = e.Delta.Y > 0 ? 1.1 : 1.0 / 1.1;
-        var position = e.GetPosition(control) - new Point(control.Bounds.Width / 2, control.Bounds.Height / 2);
+        var scaleFactor = e.Delta.Y > 0 ? 1.12 : 1.0 / 1.12;
+        var currentScale = ViewModel.MapMatrix.ScaleX();
+        var targetScale = Math.Clamp(currentScale * scaleFactor, MinMapZoom, MaxMapZoom);
+        var clampedFactor = currentScale > 1e-5 ? targetScale / currentScale : 1.0;
 
-        var newMatrix = ScaleMatrixAtPoint(ViewModel.MapMatrix, scaleFactor, position.X, position.Y);
-        if (newMatrix.ScaleX() <= 1 || newMatrix.ScaleY() <= 1)
-        {
-            ViewModel.MapMatrix = Matrix.Identity;
-        }
-        else
-        {
-            ViewModel.MapMatrix = ClampBounds(newMatrix, control.Bounds.Width, control.Bounds.Height);
-        }
+        var position = e.GetPosition(control) - new Point(control.Bounds.Width / 2, control.Bounds.Height / 2);
+        var newMatrix = ScaleMatrixAtPoint(ViewModel.MapMatrix, clampedFactor, position.X, position.Y);
+        ViewModel.MapMatrix = ClampBounds(newMatrix, control.Bounds.Width, control.Bounds.Height);
     }
 
     private void OnPointerMoved(object? sender, PointerEventArgs e)
@@ -182,24 +181,27 @@ public partial class MapView : ViewBase<MapViewModel>
         if (sender is not Control control) return;
         if (control.DataContext is not WorldPartitionGridMap map) return;
 
-        ViewModel.SelectedMap.SelectedMaps.Remove(map);
+        ViewModel.SelectedMap?.SelectedMaps.Remove(map);
     }
 
     private void OnMainLevelIncludeChanged(object? sender, RoutedEventArgs e)
     {
         if (sender is not ToggleButton button) return;
+        if (ViewModel.SelectedMap is not { } selected || selected.MapInfo.IsSnapshot || string.IsNullOrWhiteSpace(selected.MapInfo.MapPath))
+            return;
 
-        var mapPath = ViewModel.SelectedMap.MapInfo.MapPath;
+        var mapPath = selected.MapInfo.MapPath;
         if (button.IsChecked ?? false)
         {
-            ViewModel.SelectedMap.SelectedMaps.Add(new WorldPartitionGridMap(mapPath));
+            if (!selected.SelectedMaps.Any(m => m.Path.Equals(mapPath, StringComparison.OrdinalIgnoreCase)))
+                selected.SelectedMaps.Add(new WorldPartitionGridMap(mapPath));
         }
         else
         {
-            ViewModel.SelectedMap.SelectedMaps.RemoveAll(map => map.Path.Equals(mapPath));
+            selected.SelectedMaps.RemoveAll(map => map.Path.Equals(mapPath, StringComparison.OrdinalIgnoreCase));
         }
         
-        ViewModel.SelectedMap.IncludeMainLevel = button.IsChecked ?? false;
+        selected.IncludeMainLevel = button.IsChecked ?? false;
     }
 
     private void OnAddMapPressed(object? sender, EventArgs e)

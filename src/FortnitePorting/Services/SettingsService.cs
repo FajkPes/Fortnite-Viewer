@@ -39,7 +39,7 @@ public partial class SettingsService : ObservableObject, IService
 
             foreach (var property in settings.GetType().GetProperties())
             {
-                if (!property.CanWrite) return;
+                if (!property.CanWrite) continue;
                 
                 var value = property.GetValue(settings);
                 property.SetValue(this, value);
@@ -47,10 +47,10 @@ public partial class SettingsService : ObservableObject, IService
         }
         catch (Exception e)
         {
-            var timestamp = DateTime.Now.ToString("yyyy-MM-dd-hh-mm-ss");
+            var timestamp = DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss");
             var backupName = $"{Path.GetFileNameWithoutExtension(FilePath.Name)}.recovery-{timestamp}.json";
             var backupFile = new FileInfo(Path.Combine(FilePath.DirectoryName!, backupName));
-            File.Copy(FilePath.FullName, backupFile.FullName);
+            File.Copy(FilePath.FullName, backupFile.FullName, overwrite: true);
             
             Log.Information($"Failed to load settings, backed up to {backupFile.FullName}");
             Log.Error(e.ToString());
@@ -61,7 +61,13 @@ public partial class SettingsService : ObservableObject, IService
     {
         try
         {
-            File.WriteAllText(FilePath.FullName, JsonConvert.SerializeObject(this, Formatting.Indented));
+            var json = JsonConvert.SerializeObject(this, Formatting.Indented);
+            var dir = FilePath.DirectoryName;
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            var tmpPath = FilePath.FullName + ".tmp";
+            File.WriteAllText(tmpPath, json);
+            File.Move(tmpPath, FilePath.FullName, overwrite: true);
         }
         catch (Exception e)
         {
@@ -72,7 +78,8 @@ public partial class SettingsService : ObservableObject, IService
     
     public void Reset()
     {
-        File.Delete(FilePath.FullName);
+        if (File.Exists(FilePath.FullName))
+            File.Delete(FilePath.FullName);
         ShouldSaveOnExit = false;
     }
 }

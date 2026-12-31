@@ -16,14 +16,65 @@ public class WaterRenderer : MeshRenderer
     private float _time;
     private readonly bool _isLocalWaterBody;
     private readonly bool _isCookedOceanMesh;
+    private readonly bool _isOuterHorizonRing;
     private readonly float _baseWaterY;
+    public int WaterLodTier { get; set; }
+    public bool IsSlurpWater { get; set; }
 
-    public WaterRenderer(float[] vertices, uint[] indices, FBox bounds, bool isLocalWaterBody = true, bool isCookedOceanMesh = false, float baseWaterY = -0.46f)
+    public bool TryReadWaterGeometry(out float[] vertices, out uint[] indices)
+    {
+        if (PendingMegaVerts is { Length: > 0 } pv && PendingMegaIndices is { Length: > 0 } pi)
+        {
+            vertices = pv;
+            indices = pi;
+            return true;
+        }
+        return TryReadBackBuffers(out vertices, out indices);
+    }
+
+    // Lightweight world-space surface mesh copy for exact inland lake/river/pool underwater detection
+    private Vector3[]? _localSurfVerts;
+    private uint[]? _localSurfIndices;
+    private Vector3[]? _worldSurfVerts;
+    private Vector3 _worldSurfMin;
+    private Vector3 _worldSurfMax;
+    private Matrix4 _worldSurfCachedMat;
+    private bool _worldSurfReady;
+
+    private static bool _passActive;
+    private static Matrix4 _passView;
+    private static Matrix4 _passProj;
+    private static Matrix4 _passViewProj;
+    private static bool _passHasSsr;
+    private static bool _passHasWaterNorm;
+    private static bool _passHasWaterFoam;
+    private static float _passTime;
+    private static int _passLastLodTier = -1;
+    private static int _passLastSlurp = -1;
+    private static bool _passLastDepthMask;
+
+    // Raw geometry retained briefly until MeshRenderSystem packs all WaterRenderer bodies into 1 MultiDrawElements VAO.
+    internal float[]? PendingMegaVerts { get; private set; }
+    internal uint[]? PendingMegaIndices { get; private set; }
+    internal int MegaBaseVertex { get; set; }
+    internal int MegaFirstIndex { get; set; }
+    internal int MegaIndexCount { get; set; }
+    internal bool IsInMegaBuffer { get; set; }
+
+    internal void ReleasePendingMegaData()
+    {
+        PendingMegaVerts = null;
+        PendingMegaIndices = null;
+    }
+
+    public WaterRenderer(float[] vertices, uint[] indices, FBox bounds, bool isLocalWaterBody = true, bool isCookedOceanMesh = false, float baseWaterY = -0.46f, bool isOuterHorizonRing = false)
         : base(ShaderProgram.GetOrCreate("water"))
     {
         _isLocalWaterBody = isLocalWaterBody;
         _isCookedOceanMesh = isCookedOceanMesh;
+        _isOuterHorizonRing = isOuterHorizonRing;
         _baseWaterY = baseWaterY;
+        WaterLodTier = isOuterHorizonRing ? 3 : (isCookedOceanMesh ? 1 : 0);
         Vertices = vertices;
         Indices = indices;
         BoundingBox = bounds;
@@ -33,9 +84,9 @@ public class WaterRenderer : MeshRenderer
         : base(ShaderProgram.GetOrCreate("water"))
     {
         _isLocalWaterBody = false;
-        // Subdivide the 6.4km ocean plane into a 128x128 grid (~50m cells) so near/far perspective
-        // depth interpolation is rock-solid with ZERO Z-buffer wobble/flicker when flying the camera!
-        const int gridDivs = 128;
+        // Flat water shader (water.vert has zero vertex displacement): a coarse 24x24 grid (1,152 tris vs 32,768!)
+        // preserves rock-solid perspective interpolation with 28x fewer triangles!
+        const int gridDivs = 24;
         const int vertsPerSide = gridDivs + 1;
         var verts = new float[vertsPerSide * vertsPerSide * 3];
         var indices = new uint[gridDivs * gridDivs * 6];
@@ -83,8 +134,132 @@ public class WaterRenderer : MeshRenderer
 
     protected override void BuildMesh()
     {
+        if (Vertices.Length >= 9 && Indices.Length >= 3)
+        {
+            var vCopy = new float[Vertices.Length];
+            Array.Copy(Vertices, vCopy, Vertices.Length);
+            var iCopy = new uint[Indices.Length];
+            Array.Copy(Indices, iCopy, Indices.Length);
+            PendingMegaVerts = vCopy;
+            PendingMegaIndices = iCopy;
+        }
+        if (_isLocalWaterBody && Vertices.Length >= 9 && Indices.Length >= 3)
+        {
+            var vCount = Vertices.Length / 3;
+            var lv = new Vector3[vCount];
+            for (var i = 0; i < vCount; i++)
+                lv[i] = new Vector3(Vertices[i * 3], Vertices[i * 3 + 1], Vertices[i * 3 + 2]);
+            var li = new uint[Indices.Length];
+            Array.Copy(Indices, li, Indices.Length);
+            _localSurfVerts = lv;
+            _localSurfIndices = li;
+            _worldSurfReady = false;
+        }
         RegisterAttribute("Position", 3, VertexAttribPointerType.Float);
         base.BuildMesh();
+    }
+
+    public override void Destroy()
+    {
+        _localSurfVerts = null;
+        _localSurfIndices = null;
+        _worldSurfVerts = null;
+        _worldSurfReady = false;
+        PendingMegaVerts = null;
+        PendingMegaIndices = null;
+        IsInMegaBuffer = false;
+        base.Destroy();
+    }
+
+    /// <summary>
+    /// Tests whether a world-space camera position lies beneath this local water surface (river, lake, pool, Slurp river)
+    /// using an exact XZ AABB reject + 2D barycentric triangle height interpolation (0 allocs, &lt;0.01 ms).
+    /// </summary>
+    public bool TrySampleSurfaceY(Vector3 camPos, out float surfaceY)
+    {
+        surfaceY = float.MinValue;
+        if (!_isLocalWaterBody || _localSurfVerts is null || _localSurfIndices is null || Component is null)
+            return false;
+
+        var mat = Component.WorldMatrix;
+        if (!_worldSurfReady || _worldSurfVerts is null || mat != _worldSurfCachedMat)
+        {
+            var n = _localSurfVerts.Length;
+            var wv = (_worldSurfVerts is not null && _worldSurfVerts.Length == n) ? _worldSurfVerts : new Vector3[n];
+            var min = new Vector3(float.MaxValue);
+            var max = new Vector3(float.MinValue);
+            for (var i = 0; i < n; i++)
+            {
+                var p = Vector3.TransformPosition(_localSurfVerts[i], mat);
+                wv[i] = p;
+                if (p.X < min.X) min.X = p.X; if (p.X > max.X) max.X = p.X;
+                if (p.Y < min.Y) min.Y = p.Y; if (p.Y > max.Y) max.Y = p.Y;
+                if (p.Z < min.Z) min.Z = p.Z; if (p.Z > max.Z) max.Z = p.Z;
+            }
+            _worldSurfVerts = wv;
+            _worldSurfMin = min;
+            _worldSurfMax = max;
+            _worldSurfCachedMat = mat;
+            _worldSurfReady = true;
+        }
+
+        // Fast O(1) bounding rejection (camera above max water height, outside XZ footprint, or deep below river bed)
+        if (camPos.X < _worldSurfMin.X - 0.25f || camPos.X > _worldSurfMax.X + 0.25f
+            || camPos.Z < _worldSurfMin.Z - 0.25f || camPos.Z > _worldSurfMax.Z + 0.25f
+            || camPos.Y >= _worldSurfMax.Y - 0.02f
+            || camPos.Y < _worldSurfMin.Y - 45.0f)
+            return false;
+
+        var verts = _worldSurfVerts;
+        var idx = _localSurfIndices;
+        var bestAbove = float.MaxValue;
+        var found = false;
+        var px = camPos.X;
+        var pz = camPos.Z;
+
+        for (var i = 0; i + 2 < idx.Length; i += 3)
+        {
+            var a = verts[idx[i]];
+            var b = verts[idx[i + 1]];
+            var c = verts[idx[i + 2]];
+
+            // Quick triangle XZ AABB reject
+            var triMinX = MathF.Min(a.X, MathF.Min(b.X, c.X));
+            if (px < triMinX - 0.02f) continue;
+            var triMaxX = MathF.Max(a.X, MathF.Max(b.X, c.X));
+            if (px > triMaxX + 0.02f) continue;
+            var triMinZ = MathF.Min(a.Z, MathF.Min(b.Z, c.Z));
+            if (pz < triMinZ - 0.02f) continue;
+            var triMaxZ = MathF.Max(a.Z, MathF.Max(b.Z, c.Z));
+            if (pz > triMaxZ + 0.02f) continue;
+
+            var v0x = c.X - a.X; var v0z = c.Z - a.Z;
+            var v1x = b.X - a.X; var v1z = b.Z - a.Z;
+            var denom = v0x * v1z - v1x * v0z;
+            if (MathF.Abs(denom) < 1e-6f) continue;
+
+            var v2x = px - a.X; var v2z = pz - a.Z;
+            var invD = 1.0f / denom;
+            var u = (v2x * v1z - v1x * v2z) * invD;
+            if (u < -0.005f || u > 1.005f) continue;
+            var v = (v0x * v2z - v2x * v0z) * invD;
+            if (v < -0.005f || u + v > 1.005f) continue;
+
+            var w = 1.0f - u - v;
+            var sy = w * a.Y + v * b.Y + u * c.Y;
+            if (sy > camPos.Y + 0.02f && sy - camPos.Y < 45.0f && sy < bestAbove)
+            {
+                bestAbove = sy;
+                found = true;
+            }
+        }
+
+        if (found)
+        {
+            surfaceY = bestAbove;
+            return true;
+        }
+        return false;
     }
 
     public override void Update(float deltaTime)
@@ -93,33 +268,162 @@ public class WaterRenderer : MeshRenderer
         _time += deltaTime;
     }
 
+    public bool IsCookedOceanMesh => _isCookedOceanMesh;
+    public bool IsOuterHorizonRing => _isOuterHorizonRing;
+    public bool IsLocalWaterBody => _isLocalWaterBody;
+    public float BaseWaterY => _baseWaterY;
+
+    public static void BeginWaterPass(CameraComponent camera, float waterTime)
+    {
+        var settings = Scene.CurrentRenderSettings;
+        var shader = ShaderProgram.GetOrCreate("water");
+        shader.Use();
+        _passView = ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix();
+        _passProj = ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix();
+        _passViewProj = _passView * _passProj;
+        _passTime = waterTime;
+
+        shader.SetMatrix4("uView", _passView);
+        shader.SetMatrix4("uProjection", _passProj);
+        shader.SetMatrix4("uViewProj", _passViewProj);
+        shader.SetUniform3("fCameraPosition", camera.WorldPosition);
+        shader.SetUniform("uLightIntensity", settings.LightIntensity);
+        shader.SetUniform("uFogDensity", settings.EnableFog ? settings.FogDensity : 0.0f);
+        shader.SetUniform3("uFogColor", settings.BackgroundColor);
+        shader.SetUniform("uWaterTime", _passTime);
+        shader.SetUniform("uEnableSkyClouds", settings.EnableSkyClouds ? 1 : 0);
+        shader.SetUniform("uCloudDensity", settings.CloudDensity);
+        shader.SetUniform("uTerrainShadingMode", settings.TerrainShadingMode);
+        shader.SetUniform("uEnableSsr", settings.EnableWaterSsr ? 1 : 0);
+        shader.SetUniform("uViewMode", (int)settings.ViewMode);
+        shader.SetUniform("uWaterSaturation", settings.WaterSaturation);
+        shader.SetUniform("uWaterBrightness", settings.WaterBrightness);
+        shader.SetUniform("uWaterHueShift", settings.WaterHueShift);
+        shader.SetUniform("uWaterClarity", settings.WaterClarity);
+        shader.SetUniform("uWaterFoamStrength", settings.WaterFoamStrength);
+        shader.SetUniform2("uNearFar", new Vector2(camera.EffectiveNear, camera.EffectiveFar));
+
+        var fbo = Scene.ActiveSceneFramebuffer;
+        _passHasSsr = fbo is { IsReady: true, HasValidSsrCopy: true };
+        shader.SetUniform("uHasSsr", _passHasSsr ? 1 : 0);
+        if (_passHasSsr)
+        {
+            fbo!.BindSsrTextures(0, 1);
+            shader.SetUniform("uSceneColorTex", 0);
+            shader.SetUniform("uSceneDepthTex", 1);
+            shader.SetUniform2("uViewportSize", new Vector2(fbo.Width, fbo.Height));
+        }
+        else
+        {
+            shader.SetUniform2("uViewportSize", new Vector2(1280f, 720f));
+        }
+
+        _passHasWaterNorm = Scene.ActiveWaterNormalTexture is not null;
+        shader.SetUniform("uHasWaterNormal", _passHasWaterNorm ? 1 : 0);
+        if (_passHasWaterNorm)
+        {
+            Scene.ActiveWaterNormalTexture!.Bind(TextureUnit.Texture2);
+            shader.SetUniform("uWaterNormalTex", 2);
+        }
+
+        _passHasWaterFoam = Scene.ActiveWaterFoamTexture is not null;
+        shader.SetUniform("uHasWaterFoam", _passHasWaterFoam ? 1 : 0);
+        if (_passHasWaterFoam)
+        {
+            Scene.ActiveWaterFoamTexture!.Bind(TextureUnit.Texture3);
+            shader.SetUniform("uWaterFoamTex", 3);
+        }
+
+        GL.Disable(EnableCap.CullFace);
+        GL.Enable(EnableCap.Blend);
+        var isWireframe = settings.ViewMode == ERenderViewMode.Wireframe;
+        var isOverdraw = settings.ViewMode == ERenderViewMode.Overdraw;
+        if (isOverdraw)
+            GL.BlendFunc(BlendingFactor.One, BlendingFactor.One);
+        else
+            GL.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.Zero, BlendingFactor.Zero);
+        if (isOverdraw && !settings.WireframeUseCulling)
+            GL.DepthFunc(DepthFunction.Always);
+        if (isWireframe)
+            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
+        _passActive = true;
+        _passLastLodTier = -1;
+        _passLastSlurp = -1;
+        _passLastDepthMask = true;
+    }
+
+    public static void EndWaterPass()
+    {
+        if (!_passActive) return;
+        _passActive = false;
+        _passLastLodTier = -1;
+        _passLastSlurp = -1;
+        _passLastDepthMask = true;
+        var settings = Scene.CurrentRenderSettings;
+        var isWireframe = settings.ViewMode == ERenderViewMode.Wireframe;
+        var isOverdraw = settings.ViewMode == ERenderViewMode.Overdraw;
+        if (isWireframe)
+            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+        if (isOverdraw && !settings.WireframeUseCulling)
+            GL.DepthFunc(DepthFunction.Less);
+        GL.DepthMask(true);
+        GL.Disable(EnableCap.Blend);
+        if (settings.BackfaceCulling)
+            GL.Enable(EnableCap.CullFace);
+        FortnitePorting.Rendering.Data.Textures.Texture.InvalidateUnit(TextureUnit.Texture0);
+        FortnitePorting.Rendering.Data.Textures.Texture.InvalidateUnit(TextureUnit.Texture1);
+        FortnitePorting.Rendering.Data.Textures.Texture.InvalidateUnit(TextureUnit.Texture2);
+        FortnitePorting.Rendering.Data.Textures.Texture.InvalidateUnit(TextureUnit.Texture3);
+    }
+
     public override void Render(CameraComponent camera)
     {
         var settings = Scene.CurrentRenderSettings;
         if (!settings.ShowWater) return;
 
-        GL.Disable(EnableCap.CullFace);
-        GL.Enable(EnableCap.Blend);
-        if (settings.ViewMode == ERenderViewMode.Overdraw)
-            GL.BlendFunc(BlendingFactor.One, BlendingFactor.One);
-        else
-            GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
-        GL.DepthMask(false);
-
         var isWireframe = settings.ViewMode == ERenderViewMode.Wireframe;
-        if (isWireframe)
-            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
+        var isOverdraw = settings.ViewMode == ERenderViewMode.Overdraw;
 
-        RenderShader(camera);
+        if (_passActive)
+        {
+            var wantDepthMask = !_isLocalWaterBody && !isOverdraw && !isWireframe;
+            if (wantDepthMask != _passLastDepthMask)
+            {
+                GL.DepthMask(wantDepthMask);
+                _passLastDepthMask = wantDepthMask;
+            }
+            var yShift = _isCookedOceanMesh ? (settings.WaterLevel - _baseWaterY) : (_isLocalWaterBody ? 0f : settings.WaterLevel);
+            var waterTransform = MathF.Abs(yShift) < 1e-4f
+                ? Component.WorldMatrix
+                : Component.WorldMatrix * Matrix4.CreateTranslation(0f, yShift, 0f);
+            Shader.SetMatrix4("uTransform", waterTransform);
+            if (WaterLodTier != _passLastLodTier)
+            {
+                Shader.SetUniform("uWaterLodTier", WaterLodTier);
+                _passLastLodTier = WaterLodTier;
+            }
+            var slurpInt = IsSlurpWater ? 1 : 0;
+            if (slurpInt != _passLastSlurp)
+            {
+                Shader.SetUniform("uIsSlurpWater", slurpInt);
+                _passLastSlurp = slurpInt;
+            }
+            RenderGeometry(camera);
+            return;
+        }
+
+        BeginWaterPass(camera, _time);
+        GL.DepthMask(!_isLocalWaterBody && !isOverdraw && !isWireframe);
+        var wf = _isCookedOceanMesh
+            ? Component.WorldMatrix * Matrix4.CreateTranslation(0f, settings.WaterLevel - _baseWaterY, 0f)
+            : _isLocalWaterBody
+                ? Component.WorldMatrix
+                : Component.WorldMatrix * Matrix4.CreateTranslation(0f, settings.WaterLevel, 0f);
+        Shader.SetMatrix4("uTransform", wf);
+        Shader.SetUniform("uWaterLodTier", WaterLodTier);
+        Shader.SetUniform("uIsSlurpWater", IsSlurpWater ? 1 : 0);
         RenderGeometry(camera);
-
-        if (isWireframe)
-            GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
-
-        GL.DepthMask(true);
-        GL.Disable(EnableCap.Blend);
-        if (settings.BackfaceCulling)
-            GL.Enable(EnableCap.CullFace);
+        EndWaterPass();
     }
 
     protected override void RenderShader(CameraComponent camera)
@@ -131,68 +435,67 @@ public class WaterRenderer : MeshRenderer
             : _isLocalWaterBody
                 ? Component.WorldMatrix
                 : Component.WorldMatrix * Matrix4.CreateTranslation(0f, settings.WaterLevel, 0f);
-        var view = ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix();
-        var proj = ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix();
         Shader.SetMatrix4("uTransform", waterTransform);
-        Shader.SetMatrix4("uView", view);
-        Shader.SetMatrix4("uProjection", proj);
-        Shader.SetUniform3("fCameraPosition", camera.WorldPosition);
-        Shader.SetUniform("uLightIntensity", settings.LightIntensity);
-        Shader.SetUniform("uFogDensity", settings.EnableFog ? settings.FogDensity : 0.0f);
-        Shader.SetUniform3("uFogColor", settings.BackgroundColor);
-        Shader.SetUniform("uWaterTime", _time);
-        Shader.SetUniform("uEnableSkyClouds", settings.EnableSkyClouds ? 1 : 0);
-        Shader.SetUniform("uCloudDensity", settings.CloudDensity);
-        Shader.SetUniform("uTerrainShadingMode", settings.TerrainShadingMode);
-        Shader.SetUniform("uEnableSsr", settings.EnableWaterSsr ? 1 : 0);
-        Shader.SetUniform("uViewMode", (int)settings.ViewMode);
-        Shader.SetUniform2("uNearFar", new Vector2(camera.EffectiveNear, camera.EffectiveFar));
-
-        var fbo = Scene.ActiveSceneFramebuffer;
-        var hasSsr = fbo is { IsReady: true, HasValidSsrCopy: true };
-        Shader.SetUniform("uHasSsr", hasSsr ? 1 : 0);
-        if (hasSsr)
-        {
-            fbo!.BindSsrTextures(0, 1);
-            Shader.SetUniform("uSceneColorTex", 0);
-            Shader.SetUniform("uSceneDepthTex", 1);
-            Shader.SetUniform2("uViewportSize", new Vector2(fbo.Width, fbo.Height));
-        }
-        else
-        {
-            Shader.SetUniform2("uViewportSize", new Vector2(1280f, 720f));
-        }
-
-        var hasWaterNorm = Scene.ActiveWaterNormalTexture is not null;
-        Shader.SetUniform("uHasWaterNormal", hasWaterNorm ? 1 : 0);
-        if (hasWaterNorm)
-        {
-            Scene.ActiveWaterNormalTexture!.Bind(TextureUnit.Texture2);
-            Shader.SetUniform("uWaterNormalTex", 2);
-        }
-
-        var hasWaterFoam = Scene.ActiveWaterFoamTexture is not null;
-        Shader.SetUniform("uHasWaterFoam", hasWaterFoam ? 1 : 0);
-        if (hasWaterFoam)
-        {
-            Scene.ActiveWaterFoamTexture!.Bind(TextureUnit.Texture3);
-            Shader.SetUniform("uWaterFoamTex", 3);
-        }
-
-        FortnitePorting.Rendering.Data.Textures.Texture.ResetUnitBindCache();
+        Shader.SetUniform("uWaterLodTier", WaterLodTier);
+        Shader.SetUniform("uIsSlurpWater", IsSlurpWater ? 1 : 0);
     }
 
     /// <summary>
-    /// Creates a seamless 360-degree outer ocean horizon ring outside the cooked inner ocean box
-    /// (innerHalfExtent .. outerHalfExtent) at exact ocean waterY with ZERO island overlap and ZERO corner gaps!
+    /// Creates 4 separate frustum-cullable outer ocean horizon quadrant strips around [-inner..+inner]
+    /// with ultra-low flat triangle count (224 tris total vs 7,680 previously -> 34x lighter!).
+    /// Looking at the sky culls all 4 quadrants to 0 water tris and 0 SSR blit.
     /// </summary>
+    public static List<MeshComponent> CreateOuterOceanRingChunks(float innerHalfExtent, float outerHalfExtent, float waterY)
+    {
+        var chunks = new List<MeshComponent>(4);
+        void AddStrip(float x0, float x1, float z0, float z1, int nx, int nz)
+        {
+            var verts = new float[(nx + 1) * (nz + 1) * 3];
+            var indices = new uint[nx * nz * 6];
+            var vDst = 0;
+            for (var iz = 0; iz <= nz; iz++)
+            {
+                var z = z0 + (z1 - z0) * iz / nz;
+                for (var ix = 0; ix <= nx; ix++)
+                {
+                    var x = x0 + (x1 - x0) * ix / nx;
+                    verts[vDst++] = x;
+                    verts[vDst++] = 0f;
+                    verts[vDst++] = z;
+                }
+            }
+            var rowStride = (uint)(nx + 1);
+            var iDst = 0;
+            for (var iz = 0; iz < nz; iz++)
+            {
+                var r0 = (uint)iz * rowStride;
+                var r1 = r0 + rowStride;
+                for (var ix = 0; ix < nx; ix++)
+                {
+                    var i00 = r0 + (uint)ix;
+                    var i10 = i00 + 1;
+                    var i01 = r1 + (uint)ix;
+                    var i11 = i01 + 1;
+                    indices[iDst++] = i00; indices[iDst++] = i10; indices[iDst++] = i11;
+                    indices[iDst++] = i00; indices[iDst++] = i11; indices[iDst++] = i01;
+                }
+            }
+            var bounds = new FBox(
+                new FVector(x0 * 100f, z0 * 100f, waterY * 100f),
+                new FVector(x1 * 100f, z1 * 100f, waterY * 100f));
+            chunks.Add(new MeshComponent(new WaterRenderer(verts, indices, bounds, isLocalWaterBody: false, isOuterHorizonRing: true)));
+        }
+
+        // Ultra-light radial-style strips (only 192-224 tris total for the entire 16km x 16km horizon!)
+        AddStrip(-outerHalfExtent, outerHalfExtent, -outerHalfExtent, -innerHalfExtent, 8, 4);
+        AddStrip(-outerHalfExtent, outerHalfExtent, innerHalfExtent, outerHalfExtent, 8, 4);
+        AddStrip(-outerHalfExtent, -innerHalfExtent, -innerHalfExtent, innerHalfExtent, 4, 6);
+        AddStrip(innerHalfExtent, outerHalfExtent, -innerHalfExtent, innerHalfExtent, 4, 6);
+        return chunks;
+    }
+
     public static MeshComponent CreateOuterOceanRing(float innerHalfExtent, float outerHalfExtent, float waterY)
     {
-        // Build 4 stitched strips around the inner square [-inner..+inner]:
-        // North: [-outer..+outer] x [-outer..-inner]
-        // South: [-outer..+outer] x [+inner..+outer]
-        // West:  [-outer..-inner] x [-inner..+inner]
-        // East:  [+inner..+outer] x [-inner..+inner]
         var verts = new List<float>();
         var indices = new List<uint>();
 
@@ -227,18 +530,40 @@ public class WaterRenderer : MeshRenderer
             }
         }
 
-        AddGrid(-outerHalfExtent, outerHalfExtent, -outerHalfExtent, -innerHalfExtent, 48, 24);
-        AddGrid(-outerHalfExtent, outerHalfExtent, innerHalfExtent, outerHalfExtent, 48, 24);
-        AddGrid(-outerHalfExtent, -innerHalfExtent, -innerHalfExtent, innerHalfExtent, 24, 32);
-        AddGrid(innerHalfExtent, outerHalfExtent, -innerHalfExtent, innerHalfExtent, 24, 32);
+        AddGrid(-outerHalfExtent, outerHalfExtent, -outerHalfExtent, -innerHalfExtent, 8, 4);
+        AddGrid(-outerHalfExtent, outerHalfExtent, innerHalfExtent, outerHalfExtent, 8, 4);
+        AddGrid(-outerHalfExtent, -innerHalfExtent, -innerHalfExtent, innerHalfExtent, 4, 6);
+        AddGrid(innerHalfExtent, outerHalfExtent, -innerHalfExtent, innerHalfExtent, 4, 6);
 
         var bounds = new FBox(
             new FVector(-outerHalfExtent * 100f, -outerHalfExtent * 100f, waterY * 100f),
             new FVector(outerHalfExtent * 100f, outerHalfExtent * 100f, waterY * 100f));
-        return new MeshComponent(new WaterRenderer(verts.ToArray(), indices.ToArray(), bounds, isLocalWaterBody: false));
+        return new MeshComponent(new WaterRenderer(verts.ToArray(), indices.ToArray(), bounds, isLocalWaterBody: false, isOuterHorizonRing: true));
     }
 
-    public static MeshComponent? TryCreateFromWaterBodyActor(UObject waterBodyActor, bool isOceanMesh = false, float baseOceanY = -0.46f)
+    public sealed record PreparedWaterBodyData(
+        float[] Vertices,
+        uint[] Indices,
+        FBox Bounds,
+        bool IsLocalWaterBody,
+        bool IsCookedOceanMesh,
+        float BaseWaterY,
+        bool IsSlurpWater);
+
+    public static MeshComponent CreateMeshComponent(PreparedWaterBodyData data) =>
+        new(new WaterRenderer(
+            data.Vertices, data.Indices, data.Bounds,
+            isLocalWaterBody: data.IsLocalWaterBody,
+            isCookedOceanMesh: data.IsCookedOceanMesh,
+            baseWaterY: data.BaseWaterY)
+        { IsSlurpWater = data.IsSlurpWater });
+
+    public static MeshComponent? TryCreateFromWaterBodyActor(UObject waterBodyActor, bool isOceanMesh = false, float baseOceanY = -0.46f) =>
+        PrepareFromWaterBodyActor(waterBodyActor, isOceanMesh, baseOceanY) is { } data
+            ? CreateMeshComponent(data)
+            : null;
+
+    public static PreparedWaterBodyData? PrepareFromWaterBodyActor(UObject waterBodyActor, bool isOceanMesh = false, float baseOceanY = -0.46f)
     {
         try
         {
@@ -279,16 +604,14 @@ public class WaterRenderer : MeshRenderer
                 }
             }
 
+            var isSlurpWater = !isOceanMesh && IsSlurpWaterBody(waterBodyActor);
             if (cookedWaterSm is not null
                 && TryBuildWaterMeshFromStaticMesh(cookedWaterSm, subCompRelative,
-                    maxEdgeMeters: isOceanMesh ? 55f : 28f,
-                    maxTriangles: isOceanMesh ? 28000 : 12000,
+                    maxEdgeMeters: isOceanMesh ? 240f : 140f,
+                    maxTriangles: isOceanMesh ? 4500 : 1200,
                     out var cVerts, out var cIndices, out var cBounds))
             {
-                return new MeshComponent(new WaterRenderer(cVerts, cIndices, cBounds,
-                    isLocalWaterBody: !isOceanMesh,
-                    isCookedOceanMesh: isOceanMesh,
-                    baseWaterY: baseOceanY));
+                return new PreparedWaterBodyData(cVerts, cIndices, cBounds, !isOceanMesh, isOceanMesh, baseOceanY, isSlurpWater);
             }
 
             // 2. Fallback for older maps without cooked WaterInfoMesh/MeshComp: spline geometry (avoid crashing on UE5.5 FSpline)
@@ -321,12 +644,51 @@ public class WaterRenderer : MeshRenderer
             if (verts.Length == 0 || indices.Length == 0)
                 return null;
 
-            return new MeshComponent(new WaterRenderer(verts, indices, bounds, isLocalWaterBody: true));
+            return new PreparedWaterBodyData(verts, indices, bounds, true, false, baseOceanY, isSlurpWater);
         }
         catch
         {
             return null;
         }
+    }
+
+    private static bool IsSlurpWaterBody(UObject waterBodyActor)
+    {
+        static bool Match(string? s) => !string.IsNullOrEmpty(s) && (
+            s.Contains("Slurp", StringComparison.OrdinalIgnoreCase)
+            || s.Contains("Slrup", StringComparison.OrdinalIgnoreCase)
+            || s.Contains("Anomaly", StringComparison.OrdinalIgnoreCase));
+
+        if (Match(waterBodyActor.Name) || Match(waterBodyActor.ExportType))
+            return true;
+        try
+        {
+            var wbComp = waterBodyActor.GetOrDefault<FPackageIndex?>("WaterBodyComponent")?.Load();
+            if (wbComp is not null)
+            {
+                var matName = wbComp.GetOrDefault<FPackageIndex?>("WaterMaterial")?.ResolvedObject?.Name.Text;
+                if (Match(matName)) return true;
+                var staticMatName = wbComp.GetOrDefault<FPackageIndex?>("WaterStaticMeshMaterial")?.ResolvedObject?.Name.Text;
+                if (Match(staticMatName)) return true;
+                var hlodMatName = wbComp.GetOrDefault<FPackageIndex?>("WaterHLODMaterial")?.ResolvedObject?.Name.Text;
+                if (Match(hlodMatName)) return true;
+            }
+            var infoComp = waterBodyActor.GetOrDefault<FPackageIndex?>("WaterInfoMeshComponent")?.Load();
+            if (infoComp is not null)
+            {
+                var sm = infoComp.GetOrDefault<FPackageIndex?>("StaticMesh")?.Load<UStaticMesh>();
+                if (sm?.StaticMaterials is { Length: > 0 } mats)
+                {
+                    foreach (var m in mats)
+                    {
+                        if (Match(m?.MaterialInterface?.Name) || Match(m?.MaterialSlotName?.Text))
+                            return true;
+                    }
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static bool TryBuildWaterMeshFromStaticMesh(

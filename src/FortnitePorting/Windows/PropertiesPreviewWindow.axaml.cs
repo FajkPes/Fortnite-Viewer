@@ -60,7 +60,9 @@ public partial class PropertiesPreviewWindow : PreviewWindowBase<PropertiesPrevi
         var line = Editor.TextArea.TextView.GetDocumentLineByVisualTop(Editor.TextArea.TextView.ScrollOffset.Y);
         if (line is null) return;
         
-        WindowModel.SelectedAsset.ScrollLine = line.LineNumber;
+        var selected = WindowModel.SelectedAsset;
+        if (selected is null) return;
+        selected.ScrollLine = line.LineNumber;
     }
 
     private void UpdateEditorContent()
@@ -99,7 +101,6 @@ public partial class PropertiesPreviewWindow : PreviewWindowBase<PropertiesPrevi
         if (targetIndex >= 0)
         {
             targetLine = StringExtensions.GetPropertiesExportIndexLine(json, targetIndex);
-            window.Editor.ScrollTo(targetLine, 0, VisualYPosition.LineTop, 0, 0);
         }
 
         var existing = window.WindowModel.Assets.FirstOrDefault(asset => asset.AssetName.Equals(name));

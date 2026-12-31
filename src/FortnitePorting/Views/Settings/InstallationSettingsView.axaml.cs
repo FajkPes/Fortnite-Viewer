@@ -45,8 +45,11 @@ public partial class InstallationSettingsView : ViewBase<InstallationSettingsVie
         if (sender is not TextBox textBox) return;
         if (e.Key != Key.Space) return;
 
-        textBox.Text = textBox.Text!.Insert(textBox.CaretIndex, " ");
-        textBox.CaretIndex++;
+        var currentText = textBox.Text ?? string.Empty;
+        var caret = Math.Clamp(textBox.CaretIndex, 0, currentText.Length);
+        textBox.Text = currentText.Insert(caret, " ");
+        textBox.CaretIndex = caret + 1;
+        e.Handled = true;
     }
 
     private void OnProfileContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)

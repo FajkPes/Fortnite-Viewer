@@ -9,6 +9,7 @@ using CUE4Parse.UE4.Assets.Exports.Component.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Objects.Core.Math;
@@ -128,7 +129,9 @@ public class MeshExport : BaseExport
                 {
                     montage ??= bodyPart.GenderPermitted switch
                     {
-                        EFortCustomGender.Female => Context.Meta.Provider.FemaleLobbyMontages.Random()!,
+                        EFortCustomGender.Female => Context.Meta.Provider.FemaleLobbyMontages
+                            .FirstOrDefault(m => m.Name.Contains("02_Rebirth", StringComparison.OrdinalIgnoreCase))
+                            ?? Context.Meta.Provider.FemaleLobbyMontages.Random()!,
                         _ => Context.Meta.Provider.MaleLobbyMontages.Random()!
                     };
                 }
@@ -558,10 +561,9 @@ public class MeshExport : BaseExport
                 break;
             }
             case EExportType.Vehicle:
+            case EExportType.RocketRacingVehicles:
             {
-                var blueprint = asset.Get<UBlueprintGeneratedClass>("VehicleActorClass");
-                AddObjects(Context.Blueprint(blueprint));
-                
+                ExportVehicleOrCar(asset);
                 break;
             }
             case EExportType.SideKick:
@@ -602,6 +604,636 @@ public class MeshExport : BaseExport
                 break;
             }
         }
+    }
+
+    private void ExportVehicleOrCar(UObject asset)
+    {
+        // 1. Gameplay BR Vehicle (FortVehicleItemDefinition -> VehicleActorClass Blueprint)
+        if (asset.TryGetValue(out UBlueprintGeneratedClass vehicleBlueprint, "VehicleActorClass") && vehicleBlueprint is not null)
+        {
+            var objects = Context.Blueprint(vehicleBlueprint);
+            objects.RemoveAll(o => o is ExportMesh em && IsVehicleHelperMesh(em.Name));
+
+            // Fallback: inspect package exports for FortVehicleSkelMeshComponent / SkeletalMeshComponent if Blueprint CDO skipped it
+            if (!objects.Any(o => o is ExportMesh { IsEmpty: false }) && vehicleBlueprint.Owner is { } pkg)
+            {
+                foreach (var exp in pkg.GetExports())
+                {
+                    if (exp is USkeletalMeshComponent skelComp)
+                    {
+                        var em = Context.MeshComponent(skelComp);
+                        if (em is not null && !IsVehicleHelperMesh(em.Name))
+                            objects.Add(em);
+                    }
+                    else if (exp is UStaticMeshComponent statComp && !IsVehicleHelperMesh(statComp.Name))
+                    {
+                        var em = Context.MeshComponent(statComp);
+                        if (em is not null && !IsVehicleHelperMesh(em.Name))
+                            objects.Add(em);
+                    }
+                }
+            }
+
+            AddObjects(objects);
+
+            // Attach 4 wheels to BR wheeled vehicles (e.g. Valet_BasicSUV, Sedan, Pickup, Whiplash) if the Blueprint
+            // only exposed the chassis skeletal mesh without wheel sub-components!
+            var hasWheelChild = Meshes.Any(m =>
+                m.Name.Contains("Wheel", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Contains("Tire", StringComparison.OrdinalIgnoreCase)
+                || m.Children.Any(c => c.Name.Contains("Wheel", StringComparison.OrdinalIgnoreCase)
+                                       || c.Name.Contains("Tire", StringComparison.OrdinalIgnoreCase)));
+            if (!hasWheelChild)
+            {
+                USkeletalMesh? FindChassisSkel(IEnumerable<ExportMesh> list)
+                {
+                    foreach (var m in list)
+                    {
+                        if (m.SourceMesh is USkeletalMesh sk) return sk;
+                        var ch = FindChassisSkel(m.Children);
+                        if (ch is not null) return ch;
+                    }
+                    return null;
+                }
+
+                var brChassisSkel = FindChassisSkel(Meshes);
+                if (brChassisSkel is not null)
+                {
+                    var brWheelBones = CollectWheelBoneTransforms(brChassisSkel, asset);
+                    if (brWheelBones.Count >= 4)
+                    {
+                        UObject? brWheelMesh = null;
+                        // Try Blueprint CDO wheel/tire mesh property first, then fall back to standard OEM tire mesh
+                        var cdo = vehicleBlueprint.ClassDefaultObject?.Load();
+                        if (cdo is not null)
+                            brWheelMesh = FindMeshInPropertyHolder(cdo, depth: 0);
+                        if (brWheelMesh is null || ReferenceEquals(brWheelMesh, brChassisSkel))
+                        {
+                            var prov = Context.Meta.Provider.Provider;
+                            string[] fallbackWheels =
+                            [
+                                "FortniteGame/Plugins/GameFeatures/VehicleCosmetics/Content/Wheels/OEM/Meshes/SK_Wheel_OEM",
+                                "FortniteGame/Content/Athena/DrivableVehicles/Valet/BasicCar/Meshes/Valet_BasicCar_Tire"
+                            ];
+                            foreach (var wp in fallbackWheels)
+                            {
+                                if (prov.TryLoadPackageObject(wp, out var wObj) && (wObj is USkeletalMesh || wObj is UStaticMesh))
+                                {
+                                    brWheelMesh = wObj;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (brWheelMesh is not null)
+                        {
+                            var wRadius = EstimateWheelRadiusCm(brWheelMesh);
+                            var baseWheel = Context.Mesh(brWheelMesh);
+                            if (baseWheel is not null)
+                            {
+                                for (var i = 0; i < brWheelBones.Count; i++)
+                                {
+                                    var (boneName, loc, rot, boneScale) = brWheelBones[i];
+                                    var wheelExport = i == 0 ? baseWheel : CloneExportMeshShallow(baseWheel);
+                                    wheelExport.Name = $"{brWheelMesh.Name}_{boneName}";
+                                    wheelExport.Location = loc;
+                                    wheelExport.Rotation = rot;
+                                    var uniformFit = 1.0f;
+                                    if (wRadius > 12f && loc.Z > 15f && loc.Z < 95f && MathF.Abs(wRadius - loc.Z) > loc.Z * 0.06f)
+                                        uniformFit = Math.Clamp(loc.Z / wRadius, 0.58f, 1.35f);
+                                    wheelExport.Scale = new FVector(
+                                        MathF.Abs(boneScale.X) * uniformFit,
+                                        MathF.Abs(boneScale.Y) * uniformFit,
+                                        MathF.Abs(boneScale.Z) * uniformFit);
+                                    Meshes.Add(wheelExport);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 2. Locker / Rocket Racing Cosmetic Car Body (FortVehicleCosmeticsItemDefinition_Body -> VehicleCosmeticsItemDefinition_Body)
+        var vcid = asset;
+        if (asset.TryGetValue(out FSoftObjectPath vcidSoft, "VehicleCosmeticsItemDef") && vcidSoft.TryLoad(out var loadedVcid) && loadedVcid is not null)
+            vcid = loadedVcid;
+        else if (asset.TryGetValue(out UObject vcidObj, "VehicleCosmeticsItemDef") && vcidObj is not null)
+            vcid = vcidObj;
+
+        var bodyMeshObj = FindVehicleMesh(vcid, isWheel: false) ?? FindVehicleMesh(asset, isWheel: false);
+        if (bodyMeshObj is null)
+            return;
+
+        var bodyExport = Context.Mesh(bodyMeshObj);
+        if (bodyExport is null)
+            return;
+
+        // Apply DefaultSkinMaterial only to placeholder/empty slots so headlights, glass & interior stay intact
+        if (TryLoadVehicleProperty<UMaterialInterface>(vcid, "DefaultSkinMaterial", out var skinMat) && skinMat is not null
+            && bodyMeshObj is USkeletalMesh bodySkelForMat)
+        {
+            var applied = false;
+            for (var slot = 0; slot < bodySkelForMat.Materials.Length; slot++)
+            {
+                var matName = bodySkelForMat.Materials[slot]?.Name ?? string.Empty;
+                if (string.IsNullOrEmpty(matName)
+                    || matName.Contains("Default", StringComparison.OrdinalIgnoreCase)
+                    || matName.Contains("WorldGrid", StringComparison.OrdinalIgnoreCase)
+                    || matName.Contains("Placeholder", StringComparison.OrdinalIgnoreCase))
+                {
+                    bodyExport.OverrideMaterials.AddIfNotNull(Context.Material(skinMat, slot));
+                    applied = true;
+                }
+            }
+            if (!applied && bodySkelForMat.Materials.Length == 0)
+                bodyExport.OverrideMaterials.AddIfNotNull(Context.Material(skinMat, 0));
+        }
+
+        Meshes.Add(bodyExport);
+
+        // Attach 4 default wheels at the car skeleton's wheel bones so Locker Cars open complete with tires!
+        if (bodyMeshObj is USkeletalMesh bodySkel)
+        {
+            UObject? wheelMeshObj = null;
+            var provider = Context.Meta.Provider.Provider;
+            var vcidPath = vcid.GetPathName().Replace('\\', '/');
+            string? codename = null;
+            var bodiesIdx = vcidPath.IndexOf("/Bodies/", StringComparison.OrdinalIgnoreCase);
+            if (bodiesIdx >= 0)
+            {
+                var afterBodies = vcidPath[(bodiesIdx + "/Bodies/".Length)..];
+                var slashIdx = afterBodies.IndexOf('/');
+                if (slashIdx > 0)
+                    codename = afterBodies[..slashIdx];
+            }
+
+            if (TryLoadVehicleProperty<UObject>(vcid, "DefaultWheelItemDef", out var wheelDef) && wheelDef is not null)
+                wheelMeshObj = FindVehicleMesh(wheelDef, isWheel: true);
+
+            if (!string.IsNullOrEmpty(codename)
+                && (wheelMeshObj is null || wheelMeshObj.Name.Contains("OEM", StringComparison.OrdinalIgnoreCase)))
+            {
+                var wheelSegment = $"/Wheels/{codename}/";
+                string? matchedWheelKey = null;
+                var bestScore = int.MinValue;
+                foreach (var fileKey in GetVehicleCosmeticMeshFiles(provider))
+                {
+                    if (!fileKey.Contains(wheelSegment, StringComparison.OrdinalIgnoreCase)) continue;
+                    var fn = Path.GetFileNameWithoutExtension(fileKey);
+                    if (fn.Contains("Shadow", StringComparison.OrdinalIgnoreCase)
+                        || fn.Contains("LOD", StringComparison.OrdinalIgnoreCase)
+                        || fn.Contains("Collision", StringComparison.OrdinalIgnoreCase)
+                        || fn.Contains("Proxy", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var score = fn.StartsWith("SK_", StringComparison.OrdinalIgnoreCase) ? 30
+                              : fn.StartsWith("SM_", StringComparison.OrdinalIgnoreCase) ? 20 : 0;
+                    if (score == 0) continue;
+                    if (fn.Contains(codename, StringComparison.OrdinalIgnoreCase)) score += 20;
+                    if (fn.Contains("Wheel", StringComparison.OrdinalIgnoreCase)) score += 10;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        matchedWheelKey = fileKey[..^".uasset".Length];
+                    }
+                }
+                if (matchedWheelKey is not null
+                    && provider.TryLoadPackageObject(matchedWheelKey, out var customWheelObj)
+                    && (customWheelObj is USkeletalMesh || customWheelObj is UStaticMesh))
+                {
+                    wheelMeshObj = customWheelObj;
+                }
+            }
+
+            if (wheelMeshObj is not null)
+            {
+                var wheelBones = CollectWheelBoneTransforms(bodySkel, vcid);
+                var wheelRadiusCm = EstimateWheelRadiusCm(wheelMeshObj);
+                var baseWheelExport = Context.Mesh(wheelMeshObj);
+                if (baseWheelExport is not null)
+                {
+                    for (var i = 0; i < wheelBones.Count; i++)
+                    {
+                        var (boneName, loc, rot, boneScale) = wheelBones[i];
+                        var wheelExport = i == 0 ? baseWheelExport : CloneExportMeshShallow(baseWheelExport);
+                        wheelExport.Name = $"{wheelMeshObj.Name}_{boneName}";
+                        wheelExport.Location = loc;
+                        wheelExport.Rotation = rot;
+
+                        // Fit wheel radius to the car's exact hub height (loc.Z) so tires touch the ground & match wheel-arch scale on all cars (supercars, sedans & SUVs)
+                        var uniformFit = 1.0f;
+                        var effectiveRadius = wheelRadiusCm * MathF.Max(MathF.Abs(boneScale.Z), 0.1f);
+                        if (effectiveRadius > 10f && loc.Z > 14f && loc.Z < 85f)
+                        {
+                            uniformFit = Math.Clamp(loc.Z / effectiveRadius, 0.55f, 1.65f);
+                        }
+                        wheelExport.Scale = new FVector(
+                            MathF.Abs(boneScale.X) * uniformFit,
+                            MathF.Abs(boneScale.Y) * uniformFit,
+                            MathF.Abs(boneScale.Z) * uniformFit);
+                        Meshes.Add(wheelExport);
+                    }
+                }
+            }
+        }
+    }
+
+    private static float EstimateWheelRadiusCm(UObject wheelMeshObj)
+    {
+        try
+        {
+            FBoxSphereBounds? bounds = wheelMeshObj switch
+            {
+                USkeletalMesh sk => sk.ImportedBounds,
+                UStaticMesh sm => sm.RenderData?.Bounds,
+                _ => null
+            };
+            if (bounds is not null)
+            {
+                // Wheel radius is half its X/Z diameter (X=forward, Z=up, Y=axle width)
+                var r = MathF.Max(bounds.BoxExtent.X, bounds.BoxExtent.Z);
+                if (r > 10f && r < 120f)
+                    return r;
+            }
+        }
+        catch { }
+        return 0f;
+    }
+
+    private static ExportMesh CloneExportMeshShallow(ExportMesh src)
+    {
+        var copy = new ExportMesh
+        {
+            Name = src.Name,
+            Path = src.Path,
+            NumLods = src.NumLods,
+            SourceMesh = src.SourceMesh,
+            Location = src.Location,
+            Rotation = src.Rotation,
+            Scale = src.Scale
+        };
+        copy.Materials.AddRange(src.Materials);
+        copy.OverrideMaterials.AddRange(src.OverrideMaterials);
+        copy.TextureData.AddRange(src.TextureData);
+        return copy;
+    }
+
+    private static bool IsVehicleHelperMesh(string name) =>
+        name.Contains("Collision", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Reticle", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Trigger", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("Bounds", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("ShadowProxy", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryLoadVehicleProperty<T>(IPropertyHolder holder, string propName, out T? result) where T : UObject
+    {
+        result = null;
+        if (holder.TryGetValue(out T direct, propName) && direct is not null)
+        {
+            result = direct;
+            return true;
+        }
+        if (holder.TryGetValue(out FSoftObjectPath soft, propName) && soft.TryLoad(out T loaded) && loaded is not null)
+        {
+            result = loaded;
+            return true;
+        }
+        return false;
+    }
+
+    private UObject? FindVehicleMesh(UObject holder, bool isWheel)
+    {
+        // Step A: Direct or nested property search inside SkeletalMeshInfo / MeshInfo / DataList
+        var fromProps = FindMeshInPropertyHolder(holder, depth: 0);
+        if (fromProps is not null)
+            return fromProps;
+
+        // Step B: Resolve sibling /Meshes/ folder from WheelAttachSkeletonReference, DefaultSkinMaterial, or asset package path!
+        var folderHints = new List<string>(4);
+        if (holder.TryGetValue(out FSoftObjectPath skelRef, "WheelAttachSkeletonReference") && !string.IsNullOrEmpty(skelRef.AssetPathName.Text))
+            folderHints.Add(skelRef.AssetPathName.Text);
+        if (holder.TryGetValue(out FSoftObjectPath skinRef, "DefaultSkinMaterial") && !string.IsNullOrEmpty(skinRef.AssetPathName.Text))
+            folderHints.Add(skinRef.AssetPathName.Text);
+        if (holder.TryGetValue(out FSoftObjectPath animRef, "AnimClass") && !string.IsNullOrEmpty(animRef.AssetPathName.Text))
+            folderHints.Add(animRef.AssetPathName.Text);
+        folderHints.Add(holder.GetPathName());
+
+        foreach (var hint in folderHints)
+        {
+            var mesh = TryFindVehicleMeshInSiblingFolder(hint, isWheel);
+            if (mesh is not null)
+                return mesh;
+        }
+
+        return null;
+    }
+
+    private UObject? FindMeshInPropertyHolder(IPropertyHolder holder, int depth)
+    {
+        if (depth > 3) return null;
+        foreach (var prop in holder.Properties)
+        {
+            var name = prop.Name.Text;
+            if (name.Contains("Skeleton", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Physics", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Collision", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Audio", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Anim", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var val = prop.Tag?.GenericValue;
+            if (val is FSoftObjectPath soft && !string.IsNullOrEmpty(soft.AssetPathName.Text))
+            {
+                var p = soft.AssetPathName.Text;
+                if (p.Contains("/Meshes/", StringComparison.OrdinalIgnoreCase)
+                    || p.Contains("SK_", StringComparison.OrdinalIgnoreCase)
+                    || p.Contains("SM_", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("Mesh", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (soft.TryLoad(out var loaded) && (loaded is USkeletalMesh || loaded is UStaticMesh))
+                        return loaded;
+                }
+            }
+            else if (val is FPackageIndex { IsNull: false } pkgIdx)
+            {
+                var p = pkgIdx.ResolvedObject?.GetPathName() ?? string.Empty;
+                if (p.Contains("SK_", StringComparison.OrdinalIgnoreCase) || p.Contains("SM_", StringComparison.OrdinalIgnoreCase) || name.Contains("Mesh", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (pkgIdx.TryLoad(out var loaded) && (loaded is USkeletalMesh || loaded is UStaticMesh))
+                        return loaded;
+                }
+            }
+            else if (val is FStructFallback subStruct)
+            {
+                var found = FindMeshInPropertyHolder(subStruct, depth + 1);
+                if (found is not null) return found;
+            }
+            else if (val is UScriptArray arr)
+            {
+                foreach (var item in arr.Properties)
+                {
+                    if (item?.GenericValue is FStructFallback arrStruct)
+                    {
+                        var found = FindMeshInPropertyHolder(arrStruct, depth + 1);
+                        if (found is not null) return found;
+                    }
+                    else if (item?.GenericValue is FSoftObjectPath arrSoft && !string.IsNullOrEmpty(arrSoft.AssetPathName.Text))
+                    {
+                        var p = arrSoft.AssetPathName.Text;
+                        if ((p.Contains("SK_", StringComparison.OrdinalIgnoreCase) || p.Contains("SM_", StringComparison.OrdinalIgnoreCase))
+                            && !p.Contains("Skeleton", StringComparison.OrdinalIgnoreCase)
+                            && arrSoft.TryLoad(out var loaded) && (loaded is USkeletalMesh || loaded is UStaticMesh))
+                            return loaded;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static readonly object _vehicleMeshIndexLock = new();
+    private static List<string>? _cachedVehicleCosmeticMeshFiles;
+
+    private static List<string> GetVehicleCosmeticMeshFiles(global::CUE4Parse.FileProvider.IFileProvider provider)
+    {
+        if (_cachedVehicleCosmeticMeshFiles is not null)
+            return _cachedVehicleCosmeticMeshFiles;
+
+        lock (_vehicleMeshIndexLock)
+        {
+            if (_cachedVehicleCosmeticMeshFiles is not null)
+                return _cachedVehicleCosmeticMeshFiles;
+
+            var list = new List<string>(1024);
+            foreach (var fileKey in provider.Files.Keys)
+            {
+                if (!fileKey.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!fileKey.Contains("/Meshes/", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!fileKey.Contains("Vehicle", StringComparison.OrdinalIgnoreCase)) continue;
+                list.Add(fileKey);
+            }
+            _cachedVehicleCosmeticMeshFiles = list;
+            return list;
+        }
+    }
+
+    private UObject? TryFindVehicleMeshInSiblingFolder(string assetPath, bool isWheel)
+    {
+        if (string.IsNullOrWhiteSpace(assetPath)) return null;
+        var norm = assetPath.SubstringBeforeLast(".").Replace('\\', '/');
+        if (norm.StartsWith("/VehicleCosmetics/", StringComparison.OrdinalIgnoreCase))
+            norm = "FortniteGame/Plugins/GameFeatures/VehicleCosmetics/Content/" + norm["/VehicleCosmetics/".Length..];
+        else if (norm.StartsWith("/Game/", StringComparison.OrdinalIgnoreCase))
+            norm = "FortniteGame/Content/" + norm["/Game/".Length..];
+
+        // If this points directly to a _Skeleton asset, try stripping _Skeleton first (fastest exact match!)
+        var provider = Context.Meta.Provider.Provider;
+        if (norm.EndsWith("_Skeleton", StringComparison.OrdinalIgnoreCase))
+        {
+            var directMeshPath = norm[..^"_Skeleton".Length];
+            if (provider.TryLoadPackageObject(directMeshPath, out var directObj)
+                && (directObj is USkeletalMesh || directObj is UStaticMesh))
+                return directObj;
+        }
+
+        // Derive the vehicle's root folder (e.g. .../Bodies/Maple/ or .../Wheels/OEM/)
+        var dir = norm.SubstringBeforeLast("/");
+        if (dir.EndsWith("/Materials", StringComparison.OrdinalIgnoreCase)
+            || dir.EndsWith("/Meshes", StringComparison.OrdinalIgnoreCase)
+            || dir.EndsWith("/Animation", StringComparison.OrdinalIgnoreCase))
+        {
+            dir = dir.SubstringBeforeLast("/");
+        }
+        // Handle Mutable/Bodies/<Name> -> Bodies/<Name> and Mutable/Wheels/<Name> -> Wheels/<Name>
+        var searchPrefix = dir.Replace("/Mutable/Bodies/", "/Bodies/", StringComparison.OrdinalIgnoreCase)
+                              .Replace("/Mutable/Wheels/", "/Wheels/", StringComparison.OrdinalIgnoreCase);
+        if (!searchPrefix.EndsWith('/')) searchPrefix += "/";
+
+        var candidates = searchPrefix.Contains("Vehicle", StringComparison.OrdinalIgnoreCase)
+            ? (IEnumerable<string>)GetVehicleCosmeticMeshFiles(provider)
+            : provider.Files.Keys;
+
+        string? bestCandidate = null;
+        var bestScore = int.MinValue;
+        foreach (var fileKey in candidates)
+        {
+            if (!fileKey.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!fileKey.Contains(searchPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!fileKey.Contains("/Meshes/", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var fn = fileKey.SubstringAfterLast("/").SubstringBeforeLast(".");
+            if (fn.Contains("Skeleton", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Physics", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Collision", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Glass", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Window", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Shadow", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("LOD", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Proxy", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Decal", StringComparison.OrdinalIgnoreCase)
+                || fn.Contains("Booster", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var score = 0;
+            if (fn.StartsWith("SK_", StringComparison.OrdinalIgnoreCase)) score += 30;
+            else if (fn.StartsWith("SM_", StringComparison.OrdinalIgnoreCase)) score += 20;
+            else continue;
+
+            if (isWheel)
+            {
+                if (fn.Contains("Wheel", StringComparison.OrdinalIgnoreCase)) score += 25;
+                if (fn.Contains("Rear", StringComparison.OrdinalIgnoreCase) || fn.Contains("Back", StringComparison.OrdinalIgnoreCase)) score -= 4;
+            }
+            else
+            {
+                if (fn.Contains("Body", StringComparison.OrdinalIgnoreCase)) score += 25;
+                if (fn.Contains("Wheel", StringComparison.OrdinalIgnoreCase)) score -= 50;
+            }
+            score -= fn.Length / 4;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestCandidate = fileKey[..^7];
+            }
+        }
+
+        if (bestCandidate is not null
+            && provider.TryLoadPackageObject(bestCandidate, out var foundObj)
+            && (foundObj is USkeletalMesh || foundObj is UStaticMesh))
+        {
+            return foundObj;
+        }
+
+        return null;
+    }
+
+    private static List<(string BoneName, FVector Location, FRotator Rotation, FVector Scale)> CollectWheelBoneTransforms(USkeletalMesh bodySkel, UObject vcid)
+    {
+        var result = new List<(string, FVector, FRotator, FVector)>(4);
+        var refSkel = bodySkel.ReferenceSkeleton;
+        var boneInfos = refSkel.FinalRefBoneInfo;
+        var bonePoses = refSkel.FinalRefBonePose;
+        if (boneInfos is null || bonePoses is null || boneInfos.Length == 0)
+            return result;
+
+        // Collect explicit socket/bone names from WheelAttachInfos if present
+        var requestedBones = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (vcid.TryGetValue(out FStructFallback[] attachInfos, "WheelAttachInfos"))
+        {
+            foreach (var info in attachInfos)
+            {
+                foreach (var p in info.Properties)
+                {
+                    if (p.Tag?.GenericValue is FName fn && !string.IsNullOrWhiteSpace(fn.Text) && !fn.Text.Equals("None", StringComparison.OrdinalIgnoreCase))
+                        requestedBones.Add(fn.Text);
+                    else if (p.Tag?.GenericValue is string s && !string.IsNullOrWhiteSpace(s) && !s.Equals("None", StringComparison.OrdinalIgnoreCase))
+                        requestedBones.Add(s);
+                }
+            }
+        }
+
+        // Compute component-space bone transforms by walking parent indices
+        var count = Math.Min(boneInfos.Length, bonePoses.Length);
+        var worldPos = new FVector[count];
+        var worldRot = new FQuat[count];
+        var worldScale = new FVector[count];
+        for (var i = 0; i < count; i++)
+        {
+            var localLoc = bonePoses[i].Translation;
+            var localRot = bonePoses[i].Rotation;
+            var localScale = bonePoses[i].Scale3D;
+            if (localScale.X == 0f && localScale.Y == 0f && localScale.Z == 0f)
+                localScale = FVector.OneVector;
+
+            var parentIdx = boneInfos[i].ParentIndex;
+            if (parentIdx >= 0 && parentIdx < i)
+            {
+                var pScale = worldScale[parentIdx];
+                var scaledLocal = new FVector(localLoc.X * pScale.X, localLoc.Y * pScale.Y, localLoc.Z * pScale.Z);
+                worldPos[i] = worldPos[parentIdx] + worldRot[parentIdx].RotateVector(scaledLocal);
+                worldRot[i] = worldRot[parentIdx] * localRot;
+                worldScale[i] = new FVector(pScale.X * localScale.X, pScale.Y * localScale.Y, pScale.Z * localScale.Z);
+            }
+            else
+            {
+                worldPos[i] = localLoc;
+                worldRot[i] = localRot;
+                worldScale[i] = localScale;
+            }
+        }
+
+        // Pick at most 1 true wheel hub per corner (FL, FR, BL, BR), ignoring spreaders/fenders/calipers!
+        static bool IsBadWheelBone(string bn) =>
+            bn.Contains("Spreader", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Well", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Fender", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Arch", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Suspension", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Caliper", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Brake", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Steer", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Shock", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Arm", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Root", StringComparison.OrdinalIgnoreCase)
+            || bn.Contains("Mount", StringComparison.OrdinalIgnoreCase);
+
+        static string GetCornerKey(string bn, FVector loc)
+        {
+            var isFront = bn.Contains("_fl", StringComparison.OrdinalIgnoreCase)
+                          || bn.Contains("_fr", StringComparison.OrdinalIgnoreCase)
+                          || bn.Contains("fr_", StringComparison.OrdinalIgnoreCase)
+                          || bn.Contains("front", StringComparison.OrdinalIgnoreCase)
+                          || loc.X >= 0f;
+            var isLeft = bn.EndsWith("_l", StringComparison.OrdinalIgnoreCase)
+                         || bn.Contains("_fl", StringComparison.OrdinalIgnoreCase)
+                         || bn.Contains("_bl", StringComparison.OrdinalIgnoreCase)
+                         || bn.Contains("_rl", StringComparison.OrdinalIgnoreCase)
+                         || bn.Contains("left", StringComparison.OrdinalIgnoreCase)
+                         || loc.Y < 0f;
+            return (isFront ? "F" : "B") + (isLeft ? "L" : "R");
+        }
+
+        var chosenCorners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Pass 0: explicit requested bones from WheelAttachInfos; Pass 1: wheel_disc / wheel_fl..br; Pass 2: any clean wheel bone
+        for (var pass = 0; pass < 3 && result.Count < 4; pass++)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var bn = boneInfos[i].Name.Text;
+                if (IsBadWheelBone(bn)) continue;
+
+                var match = pass switch
+                {
+                    0 => requestedBones.Contains(bn),
+                    1 => bn.Contains("wheel_disc", StringComparison.OrdinalIgnoreCase)
+                         || bn.Contains("wheel_hub", StringComparison.OrdinalIgnoreCase)
+                         || (bn.Contains("wheel", StringComparison.OrdinalIgnoreCase)
+                             && (bn.Contains("fl", StringComparison.OrdinalIgnoreCase)
+                                 || bn.Contains("fr", StringComparison.OrdinalIgnoreCase)
+                                 || bn.Contains("bl", StringComparison.OrdinalIgnoreCase)
+                                 || bn.Contains("br", StringComparison.OrdinalIgnoreCase)
+                                 || bn.Contains("rl", StringComparison.OrdinalIgnoreCase)
+                                 || bn.Contains("rr", StringComparison.OrdinalIgnoreCase)
+                                 || bn.Contains("bk", StringComparison.OrdinalIgnoreCase))),
+                    _ => bn.Contains("wheel", StringComparison.OrdinalIgnoreCase)
+                };
+
+                if (!match) continue;
+
+                var loc = worldPos[i];
+                var corner = GetCornerKey(bn, loc);
+                if (!chosenCorners.Add(corner)) continue;
+
+                var isLeftSide = corner.EndsWith('L');
+                var rot = new FRotator(0f, isLeftSide ? 180f : 0f, 0f);
+                result.Add((bn, loc, rot, worldScale[i]));
+                if (result.Count >= 4) break;
+            }
+        }
+
+        return result;
     }
 
     private void AddObjects(IEnumerable<ExportObject> objects)

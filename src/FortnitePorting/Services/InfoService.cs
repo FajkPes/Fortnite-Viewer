@@ -52,7 +52,7 @@ public partial class InfoService : ObservableObject, IService, ILogEventSink
     {
         LogsFolder.Create();
         
-        LogFilePath = Path.Combine(LogsFolder.FullName, $"FortnitePorting-{DateTime.Now:yyyy-MM-dd-hh-mm-ss}.log");
+        LogFilePath = Path.Combine(LogsFolder.FullName, $"FortnitePorting-{DateTime.Now:yyyy-MM-dd-HH-mm-ss}.log");
         Log.Logger = new LoggerConfiguration()
             .WriteTo.Console(theme: AnsiConsoleTheme.Literate)
             .WriteTo.File(LogFilePath)
@@ -67,48 +67,71 @@ public partial class InfoService : ObservableObject, IService, ILogEventSink
 
     public void Message(MessageData data)
     {
-        //if (!string.IsNullOrEmpty(data.Id))
-           // Messages.RemoveAll(bar => bar.Id.Equals(data.Id));
-        
-        Messages.Add(data);
+        Dispatcher.UIThread.Post(() =>
+        {
+            lock (_messageLock)
+                Messages.Add(data);
+        });
         if (!data.AutoClose) return;
         
         TaskService.Run(async () =>
         {
             await Task.Delay((int) (data.CloseTime * 1000));
             
-            lock (_messageLock)
-                Messages.Remove(data);
+            Dispatcher.UIThread.Post(() =>
+            {
+                lock (_messageLock)
+                    Messages.Remove(data);
+            });
         });
     }
     
     public void UpdateMessage(string id, string message)
     {
-        var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
-
-        foundInfoBar?.Message = message;
+        Dispatcher.UIThread.Post(() =>
+        {
+            lock (_messageLock)
+            {
+                var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
+                if (foundInfoBar is not null) foundInfoBar.Message = message;
+            }
+        });
     }
     
     public void UpdateTitle(string id, string title)
     {
-        var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
-
-        foundInfoBar?.Title = title;
+        Dispatcher.UIThread.Post(() =>
+        {
+            lock (_messageLock)
+            {
+                var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
+                if (foundInfoBar is not null) foundInfoBar.Title = title;
+            }
+        });
     }
     
     public void UpdateMessageProgress(string id, int current, int total)
     {
-        var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
-        if (foundInfoBar is null) return;
-        foundInfoBar.UseProgress = true;
-        foundInfoBar.ProgressCurrent = current;
-        foundInfoBar.ProgressTotal = total;
+        Dispatcher.UIThread.Post(() =>
+        {
+            lock (_messageLock)
+            {
+                var foundInfoBar = Messages.FirstOrDefault(infoBar => infoBar.Id == id);
+                if (foundInfoBar is null) return;
+                foundInfoBar.UseProgress = true;
+                foundInfoBar.ProgressCurrent = current;
+                foundInfoBar.ProgressTotal = total;
+            }
+        });
     }
 
     public void CloseMessage(string id)
     {
-        lock (_messageLock)
-            Messages.RemoveAll(info => info.Id == id);
+        Dispatcher.UIThread.Post(() =>
+        {
+            lock (_messageLock)
+                Messages.RemoveAll(info => info.Id == id);
+        });
     }
     
     public void Dialog(string title, string? message = null, object? content = null, DialogButton[]? buttons = null, bool canClose = true)
@@ -169,11 +192,34 @@ public partial class InfoService : ObservableObject, IService, ILogEventSink
         ]);
     }
 
+    private const int MaxLogEntries = 2500;
+
+    public string[] SnapshotRecentLogs(int tail = 100, string? filter = null)
+    {
+        lock (_logLock)
+        {
+            IEnumerable<FPLogEvent> q = LogList.Items;
+            if (!string.IsNullOrWhiteSpace(filter))
+                q = q.Where(e => e.Message.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                                 || e.Level.ToString().Contains(filter, StringComparison.OrdinalIgnoreCase));
+            var list = q.ToList();
+            var skip = Math.Max(0, list.Count - Math.Clamp(tail, 1, MaxLogEntries));
+            return list.Skip(skip)
+                .Select(e => $"[{e.Timestamp:HH:mm:ss.fff} {e.Level.ToString()[..3].ToUpperInvariant()}] {e.Message}")
+                .ToArray();
+        }
+    }
+
     public void Emit(LogEvent logEvent)
     {
         lock (_logLock)
         {
-            LogList.Add(new FPLogEvent(logEvent));
+            LogList.Edit(list =>
+            {
+                list.Add(new FPLogEvent(logEvent));
+                if (list.Count > MaxLogEntries)
+                    list.RemoveRange(0, list.Count - MaxLogEntries);
+            });
         }
     }
 }

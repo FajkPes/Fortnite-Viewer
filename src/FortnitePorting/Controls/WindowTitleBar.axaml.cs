@@ -33,16 +33,26 @@ public partial class WindowTitleBar : UserControl
 
     private void OnPointerPressedUpperBar(object? sender, PointerPressedEventArgs e)
     {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2 && HostWindow is not null)
+        {
+            HostWindow.WindowState = HostWindow.WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+            return;
+        }
         HostWindow?.BeginMoveDrag(e);
     }
 
     private void OnMinimizePressed(object? sender, PointerPressedEventArgs e)
     {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         HostWindow?.WindowState = WindowState.Minimized;
     }
 
     private void OnMaximizePressed(object? sender, PointerPressedEventArgs e)
     {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         HostWindow?.WindowState = HostWindow.WindowState == WindowState.Maximized
             ? WindowState.Normal
             : WindowState.Maximized;
@@ -50,6 +60,7 @@ public partial class WindowTitleBar : UserControl
 
     private void OnClosePressed(object? sender, PointerPressedEventArgs e)
     {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         HostWindow?.Close();
     }
 }

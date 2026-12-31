@@ -37,6 +37,7 @@ public partial class ExportContext
         exportPart.Type = part.GetEnumOrDefault("CharacterPartType", EFortCustomPartType.Head);
 
         exportPart.GenderPermitted = part.GetEnumOrDefault("GenderPermitted", EFortCustomGender.Male);
+        exportPart.BodyTypesPermitted = part.GetEnumOrDefault("BodyTypesPermitted", EFortCustomBodyType.Medium);
 
         if (part.TryGetValue(out FStructFallback[] materialOverrides, "MaterialOverrides"))
         {
@@ -65,19 +66,43 @@ public partial class ExportContext
                         if (skinColorPair is not null) meta.SkinColor = skinColorPair.Get<FLinearColor>("ColorValue");
                     }
 
-                    if (additionalData.TryGetValue(out UAnimBlueprintGeneratedClass animBlueprint, "AnimClass"))
+                    UPoseAsset? resolvedPoseAsset = null;
+                    if (additionalData.TryGetValue(out UAnimBlueprintGeneratedClass animBlueprint, "AnimClass")
+                        && animBlueprint.ClassDefaultObject != null
+                        && animBlueprint.ClassDefaultObject.TryLoad(out var animBlueprintData))
                     {
-                        if (animBlueprint.ClassDefaultObject != null 
-                            && animBlueprint.ClassDefaultObject.TryLoad(out var animBlueprintData) 
-                            && animBlueprintData.TryGetValue(out FStructFallback poseAssetNode, "AnimGraphNode_PoseBlendNode"))
+                        if (animBlueprintData.TryGetValue(out FStructFallback poseAssetNode, "AnimGraphNode_PoseBlendNode"))
                         {
-                            meta.PoseAsset = Export(poseAssetNode.Get<UPoseAsset>("PoseAsset"));
+                            resolvedPoseAsset = poseAssetNode.GetOrDefault<UPoseAsset?>("PoseAsset");
                         }
-                        else if (skeletalMesh.ReferenceSkeleton.FinalRefBoneInfo.Any(bone => bone.Name.Text.Equals("FACIAL_C_FacialRoot", StringComparison.OrdinalIgnoreCase)))
+                        resolvedPoseAsset ??= animBlueprintData.GetOrDefault<UPoseAsset?>("FacePoseAsset");
+                        if (resolvedPoseAsset is null && animBlueprintData.Properties is not null)
                         {
-                            if (Meta.Provider.Provider.TryLoadPackageObject("/BRCosmetics/Characters/Player/Male/Medium/Heads/M_MED_Jonesy3L_Head/Meshes/3L/3L_lod2_Facial_Poses_PoseAsset", out UPoseAsset poseAsset))
-                                meta.PoseAsset = Export(poseAsset);
+                            foreach (var prop in animBlueprintData.Properties)
+                            {
+                                if (prop.Tag?.GenericValue is FPackageIndex pkgIdx
+                                    && pkgIdx.TryLoad<UPoseAsset>(out var foundPose))
+                                {
+                                    resolvedPoseAsset = foundPose;
+                                    break;
+                                }
+                            }
                         }
+                    }
+
+                    if (resolvedPoseAsset is null
+                        && skeletalMesh.ReferenceSkeleton.FinalRefBoneInfo.Any(bone => bone.Name.Text.Equals("FACIAL_C_FacialRoot", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Meta.Provider.Provider.TryLoadPackageObject(
+                            "/BRCosmetics/Characters/Player/Male/Medium/Heads/M_MED_Jonesy3L_Head/Meshes/3L/3L_lod2_Facial_Poses_PoseAsset",
+                            out resolvedPoseAsset);
+                    }
+
+                    if (resolvedPoseAsset is not null)
+                    {
+                        meta.SourcePoseAsset = resolvedPoseAsset;
+                        if (!Meta.ExportLocation.IsViewer)
+                            meta.PoseAsset = Export(resolvedPoseAsset);
                     }
 
                     exportPart.Meta = meta;
@@ -95,6 +120,7 @@ public partial class ExportContext
                     exportPart.Meta = meta;
                     break;
                 }
+                case "CustomCharacterBackpackData":
                 case "CustomCharacterCharmData":
                 {
                     var meta = new ExportAttachMeta
@@ -102,11 +128,27 @@ public partial class ExportContext
                         AttachToSocket = part.GetOrDefault("bAttachToSocket", true),
                         Socket = additionalData.GetOrDefault<FName?>("AttachSocketName")?.Text
                     };
+                    if (additionalData.TryGetValue(out UObject attachOverride, "AttachmentOverrideData"))
+                    {
+                        static FVector? ReadNonZeroVec(UObject obj, string propName)
+                        {
+                            if (obj.TryGetValue(out FVector v, propName)
+                                && (Math.Abs(v.X) > 1e-4f || Math.Abs(v.Y) > 1e-4f || Math.Abs(v.Z) > 1e-4f))
+                                return v;
+                            return null;
+                        }
+                        meta.FemaleRelativeScale = ReadNonZeroVec(attachOverride, "FemaleRelativeScale");
+                        meta.SmallMaleRelativeScale = ReadNonZeroVec(attachOverride, "SmallMaleRelativeScale");
+                        meta.SmallFemaleRelativeScale = ReadNonZeroVec(attachOverride, "SmallFemaleRelativeScale");
+                        meta.LargeMaleRelativeScale = ReadNonZeroVec(attachOverride, "LargeMaleRelativeScale");
+                        meta.LargeFemaleRelativeScale = ReadNonZeroVec(attachOverride, "LargeFemaleRelativeScale");
+                    }
                     exportPart.Meta = meta;
                     break;
                 }
                 case "CustomCharacterBodyPartData":
                 {
+                    if (Meta.ExportLocation.IsViewer) break;
                     var masterSkeletalMeshes = part.GetOrDefault("MasterSkeletalMeshes", Array.Empty<FSoftObjectPath>());
                     var masterSkeletalMesh = masterSkeletalMeshes
                         .Select(index => index.LoadOrDefault<USkeletalMesh>())

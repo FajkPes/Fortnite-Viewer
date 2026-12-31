@@ -61,6 +61,16 @@ public partial class ApplicationSettingsViewModel : SettingsViewModelBase
     [ObservableProperty] private FPVersion _lastOnlineVersion = Globals.Version;
 
     [ObservableProperty] private ObservableCollection<MapInfo> _localMapInfos = [];
+    [ObservableProperty] private string _mapSnapshotDefaultFolder = string.Empty;
+    [ObservableProperty] private string _lobbySnapshotDefaultFolder = string.Empty;
+    [ObservableProperty] private string _fdatDefaultFolder = string.Empty;
+    [ObservableProperty] private ObservableCollection<string> _importedMapSnapshots = [];
+    [ObservableProperty] private ObservableCollection<string> _importedLobbySnapshots = [];
+    [ObservableProperty] private ObservableCollection<string> _importedFdatSnapshots = [];
+    [ObservableProperty] private string _gameSelectedLobbyPath = string.Empty;
+    [ObservableProperty] private string _gameSelectedMapPath = string.Empty;
+    [ObservableProperty] private string _gameSelectedFdatPath = string.Empty;
+    [ObservableProperty] private bool _autoLoadSnapshots = false;
     [ObservableProperty] private bool _useTabTransitions = true;
     [ObservableProperty] private bool _showVideoPreviews = true;
     [ObservableProperty] private float _assetScale = 1.0f;

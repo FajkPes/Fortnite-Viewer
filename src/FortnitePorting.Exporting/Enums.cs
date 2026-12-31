@@ -92,6 +92,10 @@ public enum EExportType
     [CosmeticAsset]
     Kicks = ExportCategory.Cosmetic + 14,
 
+    [Description("Cars"), Export(EPrimitiveExportType.Mesh)]
+    [CosmeticAsset]
+    RocketRacingVehicles = ExportCategory.Cosmetic + 15,
+
     // CREATIVE
 
     [Description("Props"), Export(EPrimitiveExportType.Mesh)]

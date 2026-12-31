@@ -121,10 +121,14 @@ public static class SoundExtensions
                 Arguments = $"-i \"{radaPath}\" -o \"{outPath}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                RedirectStandardOutput = true
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
             };
 
             radaProcess.Start();
+            // Drain redirected pipes asynchronously/synchronously before WaitForExit to prevent buffer deadlock
+            _ = radaProcess.StandardError.ReadToEndAsync();
+            _ = radaProcess.StandardOutput.ReadToEnd();
             radaProcess.WaitForExit();
         }
 

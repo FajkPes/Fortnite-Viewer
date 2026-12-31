@@ -196,23 +196,44 @@ public class ExportClient(EExportServerType serverType) : IDisposable
         {
             try
             {
-                if (_client?.GetStream() is not { } stream)
-                    continue;
+                var client = _client;
+                if (client is null || !client.Connected)
+                    break;
+
+                var stream = client.GetStream();
                 
                 var commandType = (EExportCommandType) Read<byte>(stream);
                 if (!Enum.IsDefined(commandType)) 
                     continue;
 
                 var length = Read<int>(stream);
+                if (length < 0 || length > 64 * 1024 * 1024)
+                    break;
 
                 var dataBytes = ReadExact(stream, length);
                 var jsonData = Encoding.UTF8.GetString(dataBytes);
                 
                 HandleReceivedMessage(jsonData, commandType);
             }
-            catch (Exception ex)
+            catch (EndOfStreamException)
             {
-                // ignored
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (IOException)
+            {
+                if (!_isListening || _client is null || !_client.Connected)
+                    break;
+                Thread.Sleep(50);
+            }
+            catch (Exception)
+            {
+                if (!_isListening)
+                    break;
+                Thread.Sleep(50);
             }
         }
     }

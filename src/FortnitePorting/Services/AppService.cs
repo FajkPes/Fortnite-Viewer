@@ -19,6 +19,7 @@ using FortnitePorting.Extensions;
 using FortnitePorting.Framework;
 using FortnitePorting.Models.Information;
 using FortnitePorting.Models.Leaderboard;
+using FortnitePorting.Rendering.Cache;
 using FortnitePorting.ViewModels;
 using FortnitePorting.Views;
 using FortnitePorting.Windows;
@@ -87,6 +88,12 @@ public class AppService : IService
                 ImageExtensions.ClearCachedBitmaps();
             
                 WindowManager.CloseAllPreviews();
+                LobbyCosmeticHelper.ClearCaches();
+                FortnitePorting.Exporting.Context.ExportContext.ClearViewerBlueprintCaches();
+                FortnitePorting.Exporting.Context.ExportContext.ClearViewerStaticMeshBatchCache();
+                StaticMeshGeometryCache.Clear();
+                TextureCache.Clear();
+                MaterialCache.Clear();
 
                 var resettableTypes = Assembly.GetAssembly(typeof(IResettable))?
                     .GetTypes()
@@ -107,7 +114,7 @@ public class AppService : IService
             GC.WaitForPendingFinalizers();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
 
-            await UEParse.LoadCoreSessionAsync();
+            await UEParse.LoadCoreSessionAsync(forceReload: true);
         }
         finally
         {
@@ -220,7 +227,36 @@ public class AppService : IService
         
         if (AppSettings.Installation.FinishedSetup)
         {
-            Navigation.App.Open<HomeView>();
+            var cmdArgs = Environment.GetCommandLineArgs();
+            var requestedProfileName = cmdArgs
+                .FirstOrDefault(a => a.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase))
+                ?.Substring("--profile=".Length)
+                .Trim();
+
+            if (!string.IsNullOrWhiteSpace(requestedProfileName)
+                && AppSettings.Installation.Profiles.FirstOrDefault(p =>
+                    string.Equals(p.ProfileName, requestedProfileName, StringComparison.OrdinalIgnoreCase)) is { } matchedProfile)
+            {
+                AppSettings.Installation.SelectProfile(matchedProfile);
+            }
+            else if (AppSettings.Installation.CurrentProfile is null
+                     && AppSettings.Installation.Profiles.FirstOrDefault() is { } firstProfile)
+            {
+                AppSettings.Installation.SelectProfile(firstProfile);
+            }
+
+            var skipPicker = SelfTestRunner.IsSelfTestRequested
+                             || LocalDebugServer.IsRequested
+                             || cmdArgs.Any(a => a.Equals("--skip-picker", StringComparison.OrdinalIgnoreCase));
+
+            if (!skipPicker && AppSettings.Installation.ShowProfilePickerOnStartup)
+            {
+                AppWM.OpenLaunchPicker(isInitialStartup: true);
+            }
+            else
+            {
+                Navigation.App.Open<HomeView>();
+            }
         }
 
         if (e.Args is { Length: > 0 } args
@@ -247,6 +283,10 @@ public class AppService : IService
             var viewModel = AppServices.Services.GetService(viewModelType) as ViewModelBase;
             viewModel?.OnApplicationExit();
         }
+
+        LocalDebugServer.Stop();
+        SystemStorageMonitor.ReleaseResources();
+        DebugSessionLogger.Shutdown();
     }
 
     private void RegisterUrlScheme()
@@ -316,7 +356,7 @@ public class AppService : IService
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false, SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(startLocation)});
         var folder = folders.ToArray().FirstOrDefault();
 
-        return folder?.Path.AbsolutePath.Replace("%20", " ");
+        return folder?.TryGetLocalPath() ?? folder?.Path.LocalPath;
     }
 
     public async Task<string?> BrowseFileDialog(string suggestedFileName = "", params FilePickerFileType[] fileTypes)
@@ -324,13 +364,13 @@ public class AppService : IService
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { AllowMultiple = false, FileTypeFilter = fileTypes, SuggestedFileName = suggestedFileName});
         var file = files.ToArray().FirstOrDefault();
 
-        return file?.Path.AbsolutePath.Replace("%20", " ");
+        return file?.TryGetLocalPath() ?? file?.Path.LocalPath;
     }
 
     public async Task<string?> SaveFileDialog(string suggestedFileName = "", params FilePickerFileType[] fileTypes)
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {FileTypeChoices = fileTypes, SuggestedFileName = suggestedFileName});
-        return file?.Path.AbsolutePath.Replace("%20", " ");
+        return file?.TryGetLocalPath() ?? file?.Path.LocalPath;
     }
 
     public void RestartWithMessage(string title, string content, Action? onRestart = null, bool mandatory = false)
@@ -356,7 +396,8 @@ public class AppService : IService
     
     public void Restart()
     {
-        Launch(AppDomain.CurrentDomain.FriendlyName, false);
+        var exePath = Environment.ProcessPath ?? AppDomain.CurrentDomain.FriendlyName;
+        Launch(exePath, false);
         Shutdown();
     }
 

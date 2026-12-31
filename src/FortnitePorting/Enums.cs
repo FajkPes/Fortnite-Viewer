@@ -16,7 +16,11 @@ public enum EFortniteVersion
     
     [Description("Custom")]
     [Icon(MaterialIconKind.Edit)]
-    Custom
+    Custom,
+
+    [Description("None (Offline / .fpmap Only)")]
+    [Icon(MaterialIconKind.CloudOffOutline)]
+    None
     
 }
 

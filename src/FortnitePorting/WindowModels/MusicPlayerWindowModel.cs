@@ -48,19 +48,26 @@ public partial class MusicPlayerWindowModel(
 
     private readonly DispatcherTimer _updateTimer = new()
     {
-        Interval = TimeSpan.FromMilliseconds(1)
+        Interval = TimeSpan.FromMilliseconds(33)
     };
 
     public override async Task Initialize()
     {
-        _updateTimer.Tick += OnUpdateTimerTick;
-        _updateTimer.Start();
+        TaskService.PostDispatcher(() =>
+        {
+            _updateTimer.Tick -= OnUpdateTimerTick;
+            _updateTimer.Tick += OnUpdateTimerTick;
+            _updateTimer.Start();
+        });
     }
 
     public override async Task OnViewExited()
     {
-        _updateTimer.Stop();
-        _updateTimer.Tick -= OnUpdateTimerTick;
+        TaskService.PostDispatcher(() =>
+        {
+            _updateTimer.Stop();
+            _updateTimer.Tick -= OnUpdateTimerTick;
+        });
         await _playbackCts.CancelAsync();
         _playbackCts.Dispose();
         Session.Dispose();
@@ -139,14 +146,6 @@ public partial class MusicPlayerWindowModel(
             return;
         }
 
-        if (!SoundExtensions.TrySaveSoundToAssets(
-                item.SoundWave.Load<USoundWave>(),
-                AppSettings.Application.AssetPath,
-                out Stream stream,
-                Dependencies.BinkaDecoderFile,
-                Dependencies.RadaDecoderFile,
-                Dependencies.VgmStreamFile)) return;
-
         _playbackCts.Cancel();
         _playbackCts.Dispose();
         _playbackCts = new CancellationTokenSource();
@@ -155,23 +154,42 @@ public partial class MusicPlayerWindowModel(
         Stop(suppressClose: true);
 
         ActiveItem = item;
-        Session.Load(stream);
+        Discord.Update($"Listening to \"{item.TrackName}\"");
+        TaskService.PostDispatcher(() => MusicPlayerWindow.Open());
 
-        Discord.Update($"Listening to \"{ActiveItem.TrackName}\"");
-
-        TaskService.RunDispatcher(() => MusicPlayerWindow.Open());
-
-        TaskService.Run(() =>
+        TaskService.Run(async () =>
         {
-            Play();
+            if (!SoundExtensions.TrySaveSoundToAssets(
+                    item.SoundWave.Load<USoundWave>(),
+                    AppSettings.Application.AssetPath,
+                    out Stream stream,
+                    Dependencies.BinkaDecoderFile,
+                    Dependencies.RadaDecoderFile,
+                    Dependencies.VgmStreamFile)) return;
 
-            while (Session.PlaybackState != PlaybackState.Stopped)
+            if (cts.IsCancellationRequested)
             {
-                if (cts.IsCancellationRequested) return;
+                stream.Dispose();
+                return;
+            }
+
+            Session.Load(stream);
+            TaskService.PostDispatcher(Play);
+
+            try
+            {
+                while (!cts.IsCancellationRequested && Session.PlaybackState != PlaybackState.Stopped)
+                {
+                    await Task.Delay(50, cts.Token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
 
             if (!cts.IsCancellationRequested)
-                Stop(suppressClose: false);
+                TaskService.PostDispatcher(() => Stop(suppressClose: false));
         });
     }
 

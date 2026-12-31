@@ -301,31 +301,57 @@ public partial class AssetsViewModel(
         TaskService.Run(async () => await _assetLoader.Load(assetType));
     }
 
+    private CancellationTokenSource? _selectionSyncCts;
+
     public void SyncSelectedAssets(IEnumerable<BaseAssetItem> selectedItems)
     {
-        if (_assetLoader.ActiveLoader is null) return;
+        var activeLoader = _assetLoader.ActiveLoader;
+        if (activeLoader is null) return;
 
-        var selectedAssetInfos = new ObservableCollection<BaseAssetInfo>();
-        foreach (var asset in selectedItems)
+        var itemsSnapshot = selectedItems.ToArray();
+        _selectionSyncCts?.Cancel();
+        _selectionSyncCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _selectionSyncCts = cts;
+        var ct = cts.Token;
+
+        if (itemsSnapshot.Length == 0)
         {
-            if (asset is AssetItem assetItem)
-            {
-                var stylePaths =
-                    _assetLoader.ActiveLoader.StyleDictionary.GetValueOrDefault(asset.CreationData.DisplayName) ??
-                    _assetLoader.ActiveLoader.StyleDictionary.GetValueOrDefault(asset.CreationData.ID);
-
-                selectedAssetInfos.Add(
-                    stylePaths is not null
-                        ? new AssetInfo(assetItem, stylePaths.OrderBy(x => x.EndsWith(asset.CreationData.ID, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
-                        : new AssetInfo(assetItem));
-            }
-            else if (asset is CustomAssetItem customAsset)
-            {
-                selectedAssetInfos.Add(new CustomAssetInfo(customAsset));
-            }
+            activeLoader.SelectedAssetInfos = [];
+            return;
         }
 
-        _assetLoader.ActiveLoader.SelectedAssetInfos = selectedAssetInfos;
+        TaskService.Run(() =>
+        {
+            var builtInfos = new List<BaseAssetInfo>(itemsSnapshot.Length);
+            foreach (var asset in itemsSnapshot)
+            {
+                if (ct.IsCancellationRequested) return;
+                if (asset is AssetItem assetItem)
+                {
+                    var stylePaths =
+                        activeLoader.StyleDictionary.GetValueOrDefault(asset.CreationData.DisplayName) ??
+                        activeLoader.StyleDictionary.GetValueOrDefault(asset.CreationData.ID);
+
+                    builtInfos.Add(
+                        stylePaths is not null
+                            ? new AssetInfo(assetItem, stylePaths.OrderBy(x => x.EndsWith(asset.CreationData.ID, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
+                            : new AssetInfo(assetItem));
+                }
+                else if (asset is CustomAssetItem customAsset)
+                {
+                    builtInfos.Add(new CustomAssetInfo(customAsset));
+                }
+            }
+
+            if (ct.IsCancellationRequested) return;
+            TaskService.PostDispatcher(() =>
+            {
+                if (ct.IsCancellationRequested || !ReferenceEquals(_assetLoader.ActiveLoader, activeLoader))
+                    return;
+                activeLoader.SelectedAssetInfos = new ObservableCollection<BaseAssetInfo>(builtInfos);
+            });
+        });
     }
 
     public void UpdateFilter(FilterItem filterItem, bool isChecked)

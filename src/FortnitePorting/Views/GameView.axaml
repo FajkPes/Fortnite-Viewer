@@ -1,0 +1,244 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewModels="clr-namespace:FortnitePorting.ViewModels"
+             xmlns:controls="clr-namespace:FortnitePorting.Controls"
+             xmlns:ext="clr-namespace:FortnitePorting.Extensions;assembly=FortnitePorting"
+             xmlns:material="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="FortnitePorting.Views.GameView"
+             x:DataType="viewModels:GameViewModel">
+    <Grid Margin="{ext:Space 3, 2, 3, 2}" RowDefinitions="Auto, 16, *, 16, Auto">
+        <!-- Header -->
+        <Grid Grid.Row="0" ColumnDefinitions="*, Auto">
+            <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock FontFamily="{StaticResource SFDisplayBold}" FontSize="28">
+                    <Run Text="Game" Foreground="{DynamicResource FPTitleTextBrush}" />
+                    <Run Text="Launcher" Foreground="{DynamicResource FPAccentBrush}" />
+                </TextBlock>
+                <TextBlock Text="Combine standalone .flobby, .fpmap, and updatable .fdat locker packs. Anything loaded in your snapshots opens instantly; missing items fall back to live Fortnite files when mounted."
+                           Classes="BodyTextBlockStyle TextFillColorSecondaryBrush"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+            <Border Grid.Column="1" VerticalAlignment="Top" Margin="16,4,0,0"
+                    Background="{DynamicResource FPLayer2}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="10,6">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <material:MaterialIcon Kind="DatabaseSyncOutline" Width="16" Height="16"
+                                           Foreground="{DynamicResource FPAccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ModeBadgeText}" FontSize="11"
+                               FontFamily="{StaticResource SFTextSemiBold}" VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Triple Selector: Lobby (.flobby) + Locker Data (.fdat) + Map (.fpmap) -->
+        <Grid Grid.Row="2" ColumnDefinitions="*, 14, *, 14, *">
+            <!-- Left Card: Lobby (.flobby) -->
+            <controls:ContentCard Grid.Column="0" Padding="{ext:Space 1.75}">
+                <Grid RowDefinitions="Auto, 10, *, 10, Auto">
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto, 8, *, Auto">
+                        <material:MaterialIcon Grid.Column="0" Kind="HomeCityOutline" Width="20" Height="20"
+                                               Foreground="{DynamicResource FPAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="LOBBY (.FLOBBY)"
+                                   Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush" VerticalAlignment="Center" />
+                        <Button Grid.Column="3" Command="{Binding ImportLobbyCommand}" Padding="9,5">
+                            <controls:IconText Text="Import" Icon="FileImportOutline" />
+                        </Button>
+                    </Grid>
+
+                    <ListBox Grid.Row="2"
+                             ItemsSource="{Binding LobbyEntries}"
+                             SelectedItem="{Binding SelectedLobby, Mode=TwoWay}"
+                             Background="Transparent" BorderThickness="0">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="viewModels:GameSnapshotEntry">
+                                <StackPanel Margin="4,5" Spacing="2">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource FPLayer2}" CornerRadius="5" Padding="6,2">
+                                            <TextBlock Text="{Binding SizeLabel}" FontSize="11" FontFamily="{StaticResource SFTextSemiBold}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontFamily="{StaticResource SFTextSemiBold}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Summary}" FontSize="11" Classes="TextFillColorSecondaryBrush" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FilePath}" FontSize="10" Classes="TextFillColorTertiaryBrush" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Grid.Row="2"
+                               Text="No .flobby imported yet.&#10;Save from any 3D Lobby with 'Save .flobby'."
+                               IsVisible="{Binding !LobbyEntries.Count}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextAlignment="Center" Classes="TextFillColorSecondaryBrush" TextWrapping="Wrap" Margin="12" />
+
+                    <Grid Grid.Row="4" ColumnDefinitions="*, Auto, 6, Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding SelectedLobby.FileName, FallbackValue='None selected'}"
+                                   FontSize="11" Classes="TextFillColorSecondaryBrush" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Command="{Binding ClearLobbySelectionCommand}"
+                                IsEnabled="{Binding HasSelectedLobby}"
+                                ToolTip.Tip="Deselect without removing from list" Content="Clear" Padding="8,5" />
+                        <Button Grid.Column="3" Command="{Binding RemoveLobbyCommand}"
+                                IsEnabled="{Binding HasSelectedLobby}"
+                                ToolTip.Tip="Remove from list (does NOT delete file on disk)">
+                            <controls:IconText Text="Remove" Icon="TrashCanOutline" />
+                        </Button>
+                    </Grid>
+                </Grid>
+            </controls:ContentCard>
+
+            <!-- Center Card: Locker Data (.fdat) -->
+            <controls:ContentCard Grid.Column="2" Padding="{ext:Space 1.75}">
+                <Grid RowDefinitions="Auto, 10, *, 10, Auto">
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto, 8, *, Auto">
+                        <material:MaterialIcon Grid.Column="0" Kind="Hanger" Width="20" Height="20"
+                                               Foreground="{DynamicResource FPAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="LOCKER (.FDAT)"
+                                   Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush" VerticalAlignment="Center" />
+                        <Button Grid.Column="3" Command="{Binding ImportFdatCommand}" Padding="9,5">
+                            <controls:IconText Text="Import" Icon="FileImportOutline" />
+                        </Button>
+                    </Grid>
+
+                    <ListBox Grid.Row="2"
+                             ItemsSource="{Binding FdatEntries}"
+                             SelectedItem="{Binding SelectedFdat, Mode=TwoWay}"
+                             Background="Transparent" BorderThickness="0">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="viewModels:GameSnapshotEntry">
+                                <StackPanel Margin="4,5" Spacing="2">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource FPLayer2}" CornerRadius="5" Padding="6,2">
+                                            <TextBlock Text="{Binding SizeLabel}" FontSize="11" FontFamily="{StaticResource SFTextSemiBold}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontFamily="{StaticResource SFTextSemiBold}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Summary}" FontSize="11" Classes="TextFillColorSecondaryBrush" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FilePath}" FontSize="10" Classes="TextFillColorTertiaryBrush" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Grid.Row="2"
+                               Text="Optional .fdat locker pack.&#10;Save/Update your loaded skins, sidekicks, kicks, backblings &amp; emotes via 'Save .fdat' inside the 3D Lobby."
+                               IsVisible="{Binding !FdatEntries.Count}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextAlignment="Center" Classes="TextFillColorSecondaryBrush" TextWrapping="Wrap" Margin="12" />
+
+                    <Grid Grid.Row="4" ColumnDefinitions="*, Auto, 6, Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding SelectedFdat.FileName, FallbackValue='Optional — None'}"
+                                   FontSize="11" Classes="TextFillColorSecondaryBrush" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Command="{Binding ClearFdatSelectionCommand}"
+                                IsEnabled="{Binding HasSelectedFdat}"
+                                ToolTip.Tip="Deselect without removing from list" Content="Clear" Padding="8,5" />
+                        <Button Grid.Column="3" Command="{Binding RemoveFdatCommand}"
+                                IsEnabled="{Binding HasSelectedFdat}"
+                                ToolTip.Tip="Remove from list (does NOT delete file on disk)">
+                            <controls:IconText Text="Remove" Icon="TrashCanOutline" />
+                        </Button>
+                    </Grid>
+                </Grid>
+            </controls:ContentCard>
+
+            <!-- Right Card: Map (.fpmap) -->
+            <controls:ContentCard Grid.Column="4" Padding="{ext:Space 1.75}">
+                <Grid RowDefinitions="Auto, 10, Auto, 10, *, 10, Auto">
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto, 8, *, Auto">
+                        <material:MaterialIcon Grid.Column="0" Kind="Map" Width="20" Height="20"
+                                               Foreground="{DynamicResource FPAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="MAP (.FPMAP)"
+                                   Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush" VerticalAlignment="Center" />
+                        <Button Grid.Column="3" Command="{Binding ImportMapCommand}" Padding="9,5">
+                            <controls:IconText Text="Import" Icon="FileImportOutline" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Embedded Minimap Preview -->
+                    <Border Grid.Row="2" Height="180" CornerRadius="10" ClipToBounds="True"
+                            Background="#141820"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Panel>
+                            <Image Source="{Binding SelectedMapMinimap}" Stretch="Uniform" />
+                            <TextBlock Text="No minimap preview"
+                                       IsVisible="{Binding SelectedMapMinimap, Converter={x:Static ObjectConverters.IsNull}}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Classes="CaptionTextBlockStyle TextFillColorTertiaryBrush" />
+                        </Panel>
+                    </Border>
+
+                    <ListBox Grid.Row="4"
+                             ItemsSource="{Binding MapEntries}"
+                             SelectedItem="{Binding SelectedMap, Mode=TwoWay}"
+                             Background="Transparent" BorderThickness="0">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="viewModels:GameSnapshotEntry">
+                                <StackPanel Margin="4,5" Spacing="2">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Background="{DynamicResource FPLayer2}" CornerRadius="5" Padding="6,2">
+                                            <TextBlock Text="{Binding SizeLabel}" FontSize="11" FontFamily="{StaticResource SFTextSemiBold}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontFamily="{StaticResource SFTextSemiBold}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Summary}" FontSize="11" Classes="TextFillColorSecondaryBrush" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FilePath}" FontSize="10" Classes="TextFillColorTertiaryBrush" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock Grid.Row="4"
+                               Text="No .fpmap imported yet.&#10;Click 'Import' to pick a standalone map snapshot."
+                               IsVisible="{Binding !MapEntries.Count}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               TextAlignment="Center" Classes="TextFillColorSecondaryBrush" TextWrapping="Wrap" Margin="12" />
+
+                    <Grid Grid.Row="6" ColumnDefinitions="*, Auto, 6, Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding SelectedMap.FileName, FallbackValue='None selected'}"
+                                   FontSize="11" Classes="TextFillColorSecondaryBrush" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Command="{Binding ClearMapSelectionCommand}"
+                                IsEnabled="{Binding HasSelectedMap}"
+                                ToolTip.Tip="Deselect without removing from list" Content="Clear" Padding="8,5" />
+                        <Button Grid.Column="3" Command="{Binding RemoveMapCommand}"
+                                IsEnabled="{Binding HasSelectedMap}"
+                                ToolTip.Tip="Remove from list (does NOT delete file on disk)">
+                            <controls:IconText Text="Remove" Icon="TrashCanOutline" />
+                        </Button>
+                    </Grid>
+                </Grid>
+            </controls:ContentCard>
+        </Grid>
+
+        <!-- Bottom Action Bar -->
+        <controls:ContentCard Grid.Row="4" Padding="{ext:Space 2, 1.25}">
+            <Grid ColumnDefinitions="*, Auto, 10, Auto, 12, Auto, 10, Auto">
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center"
+                           TextWrapping="Wrap" FontSize="13" Classes="TextFillColorSecondaryBrush" />
+                <CheckBox Grid.Column="1" Content="Auto-load saved"
+                          IsChecked="{Binding AutoLoadSnapshots, Mode=TwoWay}"
+                          VerticalAlignment="Center" FontSize="12"
+                          ToolTip.Tip="Disabled by default — saved .flobby / .fdat / .fpmap snapshots are never loaded automatically unless enabled." />
+                <Button Grid.Column="3" Command="{Binding LoadSavedSnapshotsCommand}"
+                        IsVisible="{Binding HasSavedSnapshots}"
+                        Padding="12,10"
+                        ToolTip.Tip="Manually load your saved .flobby / .fdat / .fpmap snapshot paths into the lists">
+                    <controls:IconText Text="{Binding LoadSavedLabel}" Icon="FolderOpenOutline" />
+                </Button>
+                <Button Grid.Column="5" Command="{Binding OpenMapDirectlyCommand}"
+                        IsEnabled="{Binding CanOpenMapDirectly}" MinWidth="155" Padding="14,10">
+                    <controls:IconText Text="Open Map Only" Icon="MapOutline" />
+                </Button>
+                <Button Grid.Column="7" Classes="Purple" Command="{Binding LaunchGameCommand}"
+                        IsEnabled="{Binding CanLaunchGame}" MinWidth="190" Padding="18,10">
+                    <controls:IconText Text="Launch Game" Icon="Play" />
+                </Button>
+            </Grid>
+        </controls:ContentCard>
+    </Grid>
+</UserControl>

@@ -34,19 +34,26 @@ public partial class SoundPreviewWindowModel(
 
     private readonly DispatcherTimer _updateTimer = new()
     {
-        Interval = TimeSpan.FromMilliseconds(1)
+        Interval = TimeSpan.FromMilliseconds(33)
     };
 
     public override async Task Initialize()
     {
-        _updateTimer.Tick += OnUpdateTimerTick;
-        _updateTimer.Start();
+        TaskService.PostDispatcher(() =>
+        {
+            _updateTimer.Tick -= OnUpdateTimerTick;
+            _updateTimer.Tick += OnUpdateTimerTick;
+            _updateTimer.Start();
+        });
     }
 
     public override async Task OnViewExited()
     {
-        _updateTimer.Stop();
-        _updateTimer.Tick -= OnUpdateTimerTick;
+        TaskService.PostDispatcher(() =>
+        {
+            _updateTimer.Stop();
+            _updateTimer.Tick -= OnUpdateTimerTick;
+        });
         Session.Dispose();
     }
 

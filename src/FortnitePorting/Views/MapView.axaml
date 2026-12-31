@@ -39,6 +39,22 @@
                 </sidebar:Sidebar.Items>
                 <sidebar:Sidebar.Footer>
                     <StackPanel Spacing="{ext:Space 1}">
+                        <Button HorizontalAlignment="Stretch" Content="{controls:IconText 'Import .fpmap', FileImportOutline}"
+                                Command="{Binding ImportSnapshotCommand}"
+                                ToolTip.Tip="Import a standalone .fpmap snapshot from any folder (works offline without game files!)"/>
+
+                        <Button HorizontalAlignment="Stretch"
+                                IsVisible="{Binding HasSavedSnapshots}"
+                                Command="{Binding LoadSavedSnapshotsCommand}"
+                                ToolTip.Tip="Manually load your previously saved .fpmap snapshot paths into the list (auto-load is disabled by default)">
+                            <controls:IconText Text="{Binding LoadSavedSnapshotsLabel}" Icon="FolderOpenOutline" />
+                        </Button>
+
+                        <Button HorizontalAlignment="Stretch" Content="{controls:IconText 'Remove Snapshot', TrashCanOutline}"
+                                IsVisible="{Binding IsSelectedMapSnapshot}"
+                                Command="{Binding RemoveSnapshotCommand}"
+                                ToolTip.Tip="Remove this snapshot from the list (does NOT delete the .fpmap file on disk)"/>
+
                         <Button HorizontalAlignment="Stretch" Content="{controls:IconText 'Reload Maps', Reload}"
                                 IsEnabled="{Binding !IsLoading}"
                                 Command="{Binding ReloadMapsCommand}"/>
@@ -98,6 +114,52 @@
                                 <TextBlock Text="{Binding SelectedMap.TextureExportType, Converter={StaticResource EnumToRecord}, StringFormat='Export {0}'}" />
                             </StackPanel>
                         </SplitButton>
+
+                        <Separator HorizontalAlignment="Stretch" Margin="0,2"/>
+
+                        <Button HorizontalAlignment="Stretch"
+                                Command="{Binding SelectedMap.GenerateMinimapPreviewCommand}"
+                                IsEnabled="{Binding !SelectedMap.IsGeneratingMinimap}"
+                                ToolTip.Tip="Render a true orthographic top-down minimap preview with textures (cached as WebP per map).">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <material:MaterialIcon Kind="MapSearchOutline" />
+                                <TextBlock Text="Generate Minimap Preview" />
+                            </StackPanel>
+                        </Button>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="2,0">
+                            <TextBlock Grid.Column="0" Text="Include HLODs" VerticalAlignment="Center" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding SelectedMap.MinimapIncludeHlods, Mode=TwoWay}" OnContent="" OffContent="" MinWidth="0"/>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto" Margin="2,2,2,4">
+                            <TextBlock Grid.Column="0" Text="Preview Resolution" VerticalAlignment="Center" Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"/>
+                            <ComboBox Grid.Column="1"
+                                      ItemsSource="{x:Static map:WorldPartitionMap.MinimapResolutionOptions}"
+                                      SelectedIndex="{Binding SelectedMap.MinimapResolutionIndex, Mode=TwoWay}"
+                                      MinWidth="105"/>
+                        </Grid>
+
+                        <Button HorizontalAlignment="Stretch"
+                                Command="{Binding SelectedMap.ClearMinimapCacheCommand}"
+                                IsEnabled="{Binding SelectedMap.HasCachedMinimap}"
+                                ToolTip.Tip="Delete the cached orthographic minimap preview for this map.">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <material:MaterialIcon Kind="DeleteOutline" />
+                                <TextBlock Text="Clear Minimap Cache" />
+                            </StackPanel>
+                        </Button>
+
+                        <ProgressBar Minimum="0" Maximum="100"
+                                     Value="{Binding SelectedMap.MinimapProgress}"
+                                     IsVisible="{Binding SelectedMap.IsGeneratingMinimap}"
+                                     Height="6" Margin="0,4,0,2"/>
+
+                        <TextBlock Text="{Binding SelectedMap.MinimapStatusText}"
+                                   IsVisible="{Binding !!SelectedMap.MinimapStatusText.Length}"
+                                   Classes="CaptionTextBlockStyle TextFillColorSecondaryBrush"
+                                   TextWrapping="Wrap"
+                                   HorizontalAlignment="Center"/>
                     </StackPanel>
 
                     <Separator Grid.Row="1" HorizontalAlignment="Stretch" Margin="0" />
@@ -183,6 +245,8 @@
                                                   IsChecked="{Binding SelectedMap.WorldFlagsInstancedFoliage, Mode=TwoWay}" />
                                         <MenuItem Header="Landscape" Classes="Checked"
                                                   IsChecked="{Binding SelectedMap.WorldFlagsLandscape, Mode=TwoWay}"/>
+                                        <MenuItem Header="HLODs" Classes="Checked"
+                                                  IsChecked="{Binding SelectedMap.WorldFlagsHLODs, Mode=TwoWay}"/>
 
                                     </MenuFlyout>
                                 </DropDownButton.Flyout>
@@ -359,14 +423,15 @@
                                  HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                  RenderTransform="{Binding MapTransform}" PointerWheelChanged="OnScrollWheel"
                                  PointerMoved="OnPointerMoved">
-                            <Grid>
-                                <Border CornerRadius="0" ClipToBounds="True">
+                            <Grid Width="2048" Height="2048">
+                                <Border CornerRadius="0" ClipToBounds="True" Width="2048" Height="2048">
                                     <Image x:Name="MapImage"
+                                           Width="2048" Height="2048"
+                                           Stretch="Fill"
                                            Source="{Binding SelectedMap.MapBitmap, TargetNullValue=Assets/Transparent1x1.png}" />
                                 </Border>
                                 <ItemsControl x:Name="GridsControl" ItemsSource="{Binding SelectedMap.Grids}"
-                                              Width="{Binding Bounds.Width, ElementName=MapImage}"
-                                              Height="{Binding Bounds.Height, ElementName=MapImage}">
+                                              Width="2048" Height="2048">
                                     <ItemsControl.OpacityMask>
                                         <ImageBrush Source="{Binding SelectedMap.MaskBitmap}" TransformOrigin="50%,50%">
                                             <ImageBrush.Transform>
@@ -401,7 +466,15 @@
                     <Grid Height="{Binding Bounds.Width, ElementName=MapBorder}">
                         <ToggleButton Content="{controls:IconText 'Include Terrain', Landscape}" IsCheckedChanged="OnMainLevelIncludeChanged"
                                       HorizontalAlignment="Center" VerticalAlignment="Bottom" IsChecked="{Binding SelectedMap.IncludeMainLevel}"
-                                      Margin="{ext:Space 0, 0, 0, 1}" IsVisible="{Binding !UseMapInfoCreator}"/>
+                                      Margin="{ext:Space 0, 0, 0, 1}">
+                            <ToggleButton.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="!UseMapInfoCreator" />
+                                    <Binding Path="!IsSelectedMapSnapshot" />
+                                    <Binding Path="SelectedMap" Converter="{x:Static ObjectConverters.IsNotNull}" />
+                                </MultiBinding>
+                            </ToggleButton.IsVisible>
+                        </ToggleButton>
                     </Grid>
                     
                     <TextBlock Text="A preview of this map is not available."

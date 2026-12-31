@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -37,7 +38,10 @@ namespace FortnitePorting.Exporting.Context;
 
 public partial class ExportContext
 {
-    public List<Task> ExportTasks = [];
+    public ConcurrentBag<Task> ExportTasks = [];
+    private readonly ConcurrentDictionary<string, byte> _exportedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (string Path, int NumLods, List<ExportMaterial> Materials)> _exportedMeshCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _exportConcurrency = new(Math.Clamp(Environment.ProcessorCount, 4, 12));
 
     public readonly ExportDataMeta Meta;
     public CancellationToken CancellationToken => Meta.CancellationToken;
@@ -111,14 +115,43 @@ public partial class ExportContext
         };
 
         if (!shouldExport) return returnValue;
+        if (!_exportedPaths.TryAdd(path, 0)) return returnValue;
 
-        var exportTask = new Task(() =>
+        if (synchronousExport)
         {
+            var syncTask = new Task(() =>
+            {
+                try
+                {
+                    Log.Information("Exporting {ExportType}: {Path}", asset.ExportType, path);
+                    Export(asset, path);
+                }
+                catch (IOException e)
+                {
+                    if ((e.HResult & 0x0000FFFF) == 32) return;
+                    Log.Warning("Failed to Export {ExportType}: {Name}", asset.ExportType, asset.Name);
+                    Log.Warning(e.ToString());
+                }
+                catch (Exception e)
+                {
+                    Log.Warning("Failed to Export {ExportType}: {Name}", asset.ExportType, asset.Name);
+                    Log.Warning(e.ToString());
+                }
+            });
+            ExportTasks.Add(syncTask);
+            syncTask.RunSynchronously();
+            return returnValue;
+        }
+
+        var exportTask = Task.Run(async () =>
+        {
+            await _exportConcurrency.WaitAsync(CancellationToken).ConfigureAwait(false);
             try
             {
                 Log.Information("Exporting {ExportType}: {Path}", asset.ExportType, path);
                 Export(asset, path);
             }
+            catch (OperationCanceledException) { }
             catch (IOException e)
             {
                 if ((e.HResult & 0x0000FFFF) == 32) return; // locked files, move on, it's being exported anyways
@@ -130,15 +163,14 @@ public partial class ExportContext
             {
                 Log.Warning("Failed to Export {ExportType}: {Name}", asset.ExportType, asset.Name);
                 Log.Warning(e.ToString());
-            } 
+            }
+            finally
+            {
+                _exportConcurrency.Release();
+            }
         });
         
         ExportTasks.Add(exportTask);
-
-        if (synchronousExport)
-            exportTask.RunSynchronously();
-        else
-            exportTask.Start();
 
         return returnValue;
     }
@@ -225,7 +257,7 @@ public partial class ExportContext
                 {
                     textureBitmap = textureBitmap?.ToPanorama();
                     
-                    using var fileStream = File.OpenWrite(Path.ChangeExtension(path, "hdr")); 
+                    using var fileStream = File.Create(Path.ChangeExtension(path, "hdr")); 
                     fileStream.Write(textureBitmap!.ToHdrBitmap());
                     break;
                 }
@@ -315,6 +347,20 @@ public partial class ExportContext
         }
     }
 
+    private bool NeedsMeshFileExport(UObject asset, bool embeddedAsset, out string path, out bool hasNaniteFile)
+    {
+        path = GetExportPath(asset, MeshExtension(Meta.Settings.MeshFormat), embeddedAsset, excludeGamePath: Meta.CustomPath is not null);
+        hasNaniteFile = Meta.Settings.ExportNanite && asset switch
+        {
+            UStaticMesh sm => sm.RenderData?.NaniteResources is { PageStreamingStates.Length: > 0 },
+            USkeletalMesh sk => sk.NaniteResources is { PageStreamingStates.Length: > 0 },
+            _ => false
+        };
+        var nanitePath = hasNaniteFile ? ApplyNameSuffix(path, "_Nanite") : null;
+        return !File.Exists(path) || IsOutdatedUEFormat(path)
+            || (nanitePath is not null && (!File.Exists(nanitePath) || IsOutdatedUEFormat(nanitePath)));
+    }
+
     private string ExportMeshFiles(UObject asset, IReadOnlyList<ExportFile> files, bool embeddedAsset = false)
     {
         var path = GetExportPath(asset, MeshExtension(Meta.Settings.MeshFormat), embeddedAsset, excludeGamePath: Meta.CustomPath is not null);
@@ -323,15 +369,17 @@ public partial class ExportContext
         var shouldExport = !File.Exists(path) || IsOutdatedUEFormat(path)
             || (nanitePath is not null && (!File.Exists(nanitePath) || IsOutdatedUEFormat(nanitePath)));
 
-        if (shouldExport)
+        if (shouldExport && _exportedPaths.TryAdd(path, 0))
         {
-            var exportTask = new Task(() =>
+            var exportTask = Task.Run(async () =>
             {
+                await _exportConcurrency.WaitAsync(CancellationToken).ConfigureAwait(false);
                 try
                 {
                     Log.Information("Exporting {ExportType}: {Path}", asset.ExportType, path);
                     WriteExportFiles(path, files);
                 }
+                catch (OperationCanceledException) { }
                 catch (IOException e)
                 {
                     if ((e.HResult & 0x0000FFFF) == 32) return;
@@ -344,10 +392,13 @@ public partial class ExportContext
                     Log.Warning("Failed to Export {ExportType}: {Name}", asset.ExportType, asset.Name);
                     Log.Warning(e.ToString());
                 }
+                finally
+                {
+                    _exportConcurrency.Release();
+                }
             });
 
             ExportTasks.Add(exportTask);
-            exportTask.Start();
         }
 
         return PluginObjectPath(asset, embeddedAsset, hasNaniteFile);
@@ -448,8 +499,10 @@ public partial class ExportContext
 
     private void ExportBitmap(CTexture? bitmap, string path)
     {
-        using var fileStream = File.OpenWrite(path);
-        fileStream.Write(bitmap?.Encode(FileExportOptions, out _));
+        var encoded = bitmap?.Encode(FileExportOptions, out _);
+        if (encoded is null) return;
+        using var fileStream = File.Create(path);
+        fileStream.Write(encoded);
     }
     
     public string GetExportPath(UObject obj, string ext, bool embeddedAsset = false, bool excludeGamePath = false)

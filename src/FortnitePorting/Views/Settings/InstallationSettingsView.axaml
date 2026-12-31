@@ -13,6 +13,7 @@
              xmlns:installation="clr-namespace:FortnitePorting.Models.Installation"
              xmlns:controls1="clr-namespace:FortnitePorting.Controls"
              xmlns:cue4Parse="clr-namespace:FortnitePorting.Models.CUE4Parse"
+             xmlns:views="clr-namespace:FortnitePorting.Views.Settings"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="FortnitePorting.Views.Settings.InstallationSettingsView"
              x:DataType="settings:InstallationSettingsViewModel">
@@ -63,7 +64,15 @@
         </sidebar:Sidebar>
         
         <ScrollViewer Grid.Column="1">
-            <StackPanel x:Name="ProfileContent" VerticalAlignment="Top" Margin="{ext:Space 1, 2, 1, 1}" Spacing="{ext:Space 0, 0, 0, 1}" DataContext="{Binding SelectedEditProfile}">
+            <StackPanel VerticalAlignment="Top" Margin="{ext:Space 1, 2, 1, 1}" Spacing="{ext:Space 0, 0, 0, 1}">
+                <controls:SettingsItem Title="Show Version Picker on Startup"
+                                       Description="Ask which Fortnite installation profile to load before mounting game files.">
+                    <controls:SettingsItem.Footer>
+                        <ToggleSwitch IsChecked="{Binding ShowProfilePickerOnStartup}" />
+                    </controls:SettingsItem.Footer>
+                </controls:SettingsItem>
+
+                <StackPanel x:Name="ProfileContent" VerticalAlignment="Top" Spacing="{ext:Space 0, 0, 0, 1}" DataContext="{Binding SelectedEditProfile}">
                 <TextBlock Text="General"
                            Classes="SettingsSectionHeaderStyle TextFillColorTertiaryBrush"
                            HorizontalAlignment="Left"
@@ -224,6 +233,7 @@
                         <ToggleSwitch IsChecked="{Binding LoadInstalledBundles}" />
                     </controls:SettingsItem.Footer>
                 </controls:SettingsItem>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
     </Grid>

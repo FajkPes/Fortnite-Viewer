@@ -1,0 +1,379 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:avalonia="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia">
+
+  <!-- Unified Lobby UI Design System Tokens — Single Source of Truth across LobbyUiOverlay & Controls/Lobby/* -->
+  <!-- Strip global app theme FPCardShadow/inset-rim leak from all Lobby buttons & text boxes -->
+  <Style Selector="Button">
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button /template/ ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button[IsVisible=true] /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="Background" Value="#C8072048"/>
+    <Setter Property="Foreground" Value="#FFFFFFFF"/>
+    <Setter Property="CaretBrush" Value="#FFFFFFFF"/>
+    <Setter Property="BorderBrush" Value="#4882C7FF"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="7"/>
+  </Style>
+  <Style Selector="TextBox /template/ Border#PART_BorderElement">
+    <Setter Property="BoxShadow" Value="none"/>
+    <Setter Property="Background" Value="#C8072048"/>
+    <Setter Property="BorderBrush" Value="#4882C7FF"/>
+    <Setter Property="CornerRadius" Value="7"/>
+  </Style>
+  <Style Selector="TextBlock">
+    <Setter Property="TextWrapping" Value="NoWrap"/>
+  </Style>
+
+  <Style Selector="Button.fnNav">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="#F2FFFFFF"/>
+    <Setter Property="FontFamily" Value="{StaticResource SFDisplayBlack}"/>
+    <Setter Property="FontStyle" Value="Italic"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Padding" Value="10,5"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Button.fnNav > TextBlock">
+    <Setter Property="Foreground" Value="#F2FFFFFF"/>
+    <Setter Property="Padding" Value="0,0,7,0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button.fnNav /template/ ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button.fnNav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#2AFFFFFF"/>
+    <Setter Property="Foreground" Value="#FFFFFFFF"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnNav:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#44FFFFFF"/>
+    <Setter Property="Foreground" Value="#FFFFFFFF"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <Style Selector="Button.fnNavActive">
+    <Setter Property="Background" Value="#F8FFFFFF"/>
+    <Setter Property="Foreground" Value="#081629"/>
+    <Setter Property="FontFamily" Value="{StaticResource SFDisplayBlack}"/>
+    <Setter Property="FontStyle" Value="Italic"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Padding" Value="12,5"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Button.fnNavActive > TextBlock">
+    <Setter Property="Foreground" Value="#081629"/>
+    <Setter Property="Padding" Value="0,0,7,0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button.fnNavActive /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="BoxShadow" Value="0 2 6 0 #30000000"/>
+  </Style>
+  <Style Selector="Button.fnNavActive:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFFFFFFF"/>
+    <Setter Property="Foreground" Value="#081629"/>
+    <Setter Property="BoxShadow" Value="0 2 6 0 #38000000"/>
+  </Style>
+  <Style Selector="Button.fnNavActive:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#DCEEFF"/>
+    <Setter Property="Foreground" Value="#081629"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <Style Selector="Button.fnPill">
+    <Setter Property="Background" Value="#F00B6EF3"/>
+    <Setter Property="Foreground" Value="#FFFFFFFF"/>
+    <Setter Property="FontFamily" Value="{StaticResource SFDisplayBlack}"/>
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Padding" Value="13,5"/>
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="BorderBrush" Value="#5582C7FF"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.fnPill > TextBlock">
+    <Setter Property="Padding" Value="0,0,7,0"/>
+    <Setter Property="Foreground" Value="#FFFFFFFF"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button.fnPill /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnPill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FF268EFF"/>
+    <Setter Property="BorderBrush" Value="#99A8D8FF"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnPill:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#E60854C4"/>
+    <Setter Property="BorderBrush" Value="#6682C7FF"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <Style Selector="Button.fnPillDanger">
+    <Setter Property="Background" Value="#F2E03A46"/>
+    <Setter Property="Foreground" Value="#FFFFFFFF"/>
+    <Setter Property="FontFamily" Value="{StaticResource SFDisplayBlack}"/>
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Padding" Value="13,5"/>
+    <Setter Property="Height" Value="32"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="BorderBrush" Value="#99FF9AA2"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.fnPillDanger /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnPillDanger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFFF5460"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnPillDanger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFC22632"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <Style Selector="Button.fnPillSubtle">
+    <Setter Property="Background" Value="#66143970"/>
+    <Setter Property="Foreground" Value="#DCEEFF"/>
+    <Setter Property="FontFamily" Value="{StaticResource SFDisplayBold}"/>
+    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Padding" Value="9,4"/>
+    <Setter Property="Height" Value="28"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.fnPillSubtle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#9E2B61AD"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnPillSubtle:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#CC1B4B8E"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <Style Selector="Button.fnTile">
+    <Setter Property="Width" Value="80"/>
+    <Setter Property="Height" Value="80"/>
+    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Background" Value="#AE5C95DC"/>
+    <Setter Property="BorderBrush" Value="#26FFFFFF"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="ClipToBounds" Value="True"/>
+  </Style>
+  <Style Selector="Button.fnTileBadge">
+    <Setter Property="Width" Value="18"/>
+    <Setter Property="Height" Value="18"/>
+    <Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Background" Value="#F2FFFFFF"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="HorizontalAlignment" Value="Right"/>
+    <Setter Property="VerticalAlignment" Value="Bottom"/>
+    <Setter Property="Margin" Value="0,0,4,4"/>
+  </Style>
+  <Style Selector="Button.fnTileBadge:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#FFFFE600"/>
+  </Style>
+  <Style Selector="Button.fnTile:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#D87CB4F8"/>
+  </Style>
+
+  <Style Selector="Button.fnRail">
+    <Setter Property="Width" Value="34"/>
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="#DCEEFF"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.fnRail:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#2DFFFFFF"/>
+  </Style>
+  <Style Selector="Button.fnRail avalonia|MaterialIcon">
+    <Setter Property="Foreground" Value="#DCEEFF"/>
+  </Style>
+
+  <Style Selector="Button.fnRailActive">
+    <Setter Property="Width" Value="34"/>
+    <Setter Property="Height" Value="34"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Background" Value="#F4FFFFFF"/>
+    <Setter Property="Foreground" Value="#081A33"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.fnRailActive:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#FFFFFFFF"/>
+  </Style>
+  <Style Selector="Button.fnRailActive avalonia|MaterialIcon">
+    <Setter Property="Foreground" Value="#081A33"/>
+  </Style>
+
+  <Style Selector="Button.fnPieWedge">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="#F6FFFFFF"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <ContentPresenter Content="{TemplateBinding Content}"/>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button.fnPieWedge Path.wedgeBg">
+    <Setter Property="Fill" Value="#B44D86CF"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge.selected Path.wedgeBg">
+    <Setter Property="Fill" Value="#E6F2C800"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge.selected avalonia|MaterialIcon">
+    <Setter Property="Foreground" Value="#081629"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge:pointerover Path.wedgeBg">
+    <Setter Property="Fill" Value="#E284BCFF"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge avalonia|MaterialIcon">
+    <Setter Property="Foreground" Value="#F6FFFFFF"/>
+  </Style>
+
+  <Style Selector="Button.fnPieWedge.dark Path.wedgeBg">
+    <Setter Property="Fill" Value="#B80C264C"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge.dark.selected Path.wedgeBg">
+    <Setter Property="Fill" Value="#DCEAF6FF"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge.dark.selected avalonia|MaterialIcon">
+    <Setter Property="Foreground" Value="#081629"/>
+  </Style>
+  <Style Selector="Button.fnPieWedge.dark:pointerover Path.wedgeBg">
+    <Setter Property="Fill" Value="#DC78B2F6"/>
+  </Style>
+
+  <Style Selector="Button.fnChip">
+    <Setter Property="Background" Value="#345E9BE8"/>
+    <Setter Property="Foreground" Value="#EBF6FF"/>
+    <Setter Property="FontFamily" Value="{StaticResource SFDisplayBold}"/>
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="Padding" Value="11,5"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.fnChip > TextBlock">
+    <Setter Property="Padding" Value="0,0,7,0"/>
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button.fnChip /template/ ContentPresenter">
+    <Setter Property="ClipToBounds" Value="False"/>
+  </Style>
+  <Style Selector="Button.fnChip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#5C7AB8FA"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnChip:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#884A8EE8"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <Style Selector="Button.fnPickerTile">
+    <Setter Property="Width" Value="104"/>
+    <Setter Property="Height" Value="112"/>
+    <Setter Property="CornerRadius" Value="9"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="Background" Value="#964982C8"/>
+    <Setter Property="BorderBrush" Value="#2EFFFFFF"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="ClipToBounds" Value="True"/>
+  </Style>
+  <Style Selector="Button.fnPickerTile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#D678B4FA"/>
+    <Setter Property="BorderBrush" Value="#E8FFFFFF"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+  <Style Selector="Button.fnPickerTile:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#E83A8EFF"/>
+    <Setter Property="BoxShadow" Value="none"/>
+  </Style>
+
+  <!-- Always-visible, smooth draggable scrollbars for ALL Lobby overlay menus & pickers -->
+  <Style Selector="ScrollViewer">
+    <Setter Property="AllowAutoHide" Value="False"/>
+    <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+    <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+  </Style>
+  <Style Selector="ScrollBar[Orientation=Vertical]">
+    <Setter Property="Width" Value="10"/>
+    <Setter Property="MinWidth" Value="10"/>
+    <Setter Property="Margin" Value="2,2,0,2"/>
+    <Setter Property="AllowAutoHide" Value="False"/>
+    <Setter Property="Background" Value="#3005142C"/>
+    <Setter Property="Opacity" Value="1"/>
+  </Style>
+  <!-- Override global FortnitePortingApp.axaml ScrollBar:pointerover 200px margin jump! -->
+  <Style Selector="ScrollBar[Orientation=Vertical]:pointerover">
+    <Setter Property="Margin" Value="2,2,0,2"/>
+    <Setter Property="Width" Value="10"/>
+  </Style>
+  <Style Selector="ScrollBar[Orientation=Vertical] /template/ Border#TrackBackground">
+    <Setter Property="Background" Value="#3005142C"/>
+    <Setter Property="CornerRadius" Value="5"/>
+  </Style>
+  <Style Selector="ScrollBar[Orientation=Vertical] /template/ Thumb">
+    <Setter Property="Background" Value="#9A8EC4FF"/>
+    <Setter Property="CornerRadius" Value="5"/>
+    <Setter Property="MinHeight" Value="30"/>
+  </Style>
+  <Style Selector="ScrollBar[Orientation=Vertical] /template/ Thumb:pointerover">
+    <Setter Property="Background" Value="#E0BADCFF"/>
+  </Style>
+  <Style Selector="ScrollBar[Orientation=Vertical] /template/ Thumb:pressed">
+    <Setter Property="Background" Value="#FFFFFFFF"/>
+  </Style>
+  <Style Selector="ScrollBar[Orientation=Vertical] /template/ RepeatButton">
+    <Setter Property="IsVisible" Value="False"/>
+    <Setter Property="Height" Value="0"/>
+  </Style>
+</Styles>

@@ -16,10 +16,15 @@ public partial class SetupViewModel : ViewModelBase
     public override async Task Initialize()
     {
         var galleryResponse = await Api.FortnitePorting.Gallery();
+        if (galleryResponse?.FileNames is not { Count: > 0 } fileNames || string.IsNullOrEmpty(galleryResponse.BaseUrl))
+        {
+            ImagePaths = [];
+            return;
+        }
 
         ImagePaths =
         [
-            ..galleryResponse.FileNames
+            ..fileNames
                 .Select(fileName => Path.Combine(galleryResponse.BaseUrl, fileName))
                 .Shuffle()
                 .ToArray()

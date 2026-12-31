@@ -15,25 +15,39 @@ using RenderMaterial = FortnitePorting.Rendering.Materials.Material;
 
 namespace FortnitePorting.Rendering.Renderers;
 
+public sealed record SkeletalMeshSnapshot(
+    global::CUE4Parse.UE4.Objects.Core.Math.FBox BoundingBox,
+    float[] Vertices,
+    uint[] Indices,
+    List<Section> Sections,
+    SkeletonSnapshot Skeleton);
+
 public class SkeletalMeshRenderer : MeshRenderer
 {
     private const int InfluenceSlots = 8;
 
     public List<Section> Sections = [];
     public RenderMaterial[] Materials = [];
+    public static string? LastAnimPlayError { get; set; }
     public SkeletalPoseEvaluator Pose;
+    public bool HasCoreBodySkeleton { get; }
+    public int MorphTargetsApplied { get; }
     public event Action<float>? AfterAnimationUpdate;
+    public Func<IReadOnlyList<(Vector3 Center, float Radius)>>? ExternalColliderProvider { get; set; }
 
     private SSBO<Matrix4> _boneBuffer = new();
     private bool _isBoneBufferInitialized;
     private Matrix4[] _uploadBones = [];
+    private bool _hasToonSections;
+    private static ShaderProgram? _toonOutlineShader;
 
     public SkeletalMeshRenderer(
         USkeletalMesh skeletalMesh,
         UAnimationAsset? animation = null,
         int lodLevel = 0,
         Dictionary<int, UMaterialInterface>? overrideMaterials = null,
-        Dictionary<string, UMaterialInterface>? swapMaterials = null)
+        Dictionary<string, UMaterialInterface>? swapMaterials = null,
+        IReadOnlyDictionary<string, float>? activeMorphTargets = null)
         : base(ShaderProgram.GetOrCreate("skinned", "shader"))
     {
         using var convertedMesh = new SkeletalMeshDto(skeletalMesh, SharedExportOptions.Default);
@@ -45,7 +59,10 @@ public class SkeletalMeshRenderer : MeshRenderer
         BoundingBox = convertedMesh.Bounds;
 
         var refPose = skeletalMesh.ReferenceSkeleton.FinalRefBonePose;
-        Pose = new SkeletalPoseEvaluator(convertedMesh.Bones, refPose);
+        Pose = new SkeletalPoseEvaluator(convertedMesh.Bones, refPose, skeletalMesh.ReferenceSkeleton);
+        skeletalMesh.Skeleton.TryLoad<USkeleton>(out var loadedSkel);
+        Pose.LoadSockets(loadedSkel, skeletalMesh);
+        HasCoreBodySkeleton = Pose.HasBone("pelvis") || Pose.HasBone("spine_01");
         _uploadBones = new Matrix4[Pose.BoneCount];
         Array.Fill(_uploadBones, Matrix4.Identity);
 
@@ -55,24 +72,65 @@ public class SkeletalMeshRenderer : MeshRenderer
 
         var vertices = lod.Vertices;
         var extraUVs = lod.ExtraUvs;
+        var vertColors = lod.VertexColors is { Length: > 0 } ? lod.VertexColors[0].Colors : null;
+
+        global::CUE4Parse.UE4.Objects.Core.Math.FVector[]? morphOffsets = null;
+        if (activeMorphTargets is { Count: > 0 } && skeletalMesh.MorphTargets.Length > 0)
+        {
+            try
+            {
+                skeletalMesh.PopulateMorphTargetVerticesData();
+                foreach (var mtRef in skeletalMesh.MorphTargets)
+                {
+                    var mtName = mtRef?.ResolvedObject?.Name.Text;
+                    if (string.IsNullOrEmpty(mtName) || !activeMorphTargets.TryGetValue(mtName, out var weight) || MathF.Abs(weight) <= 0.001f)
+                        continue;
+                    if (mtRef?.TryLoad<UMorphTarget>(out var mt) != true || mt?.MorphLODModels is null)
+                        continue;
+                    var mLodIdx = Math.Min(lodLevel, mt.MorphLODModels.Length - 1);
+                    if (mLodIdx < 0 || mt.MorphLODModels[mLodIdx]?.Vertices is not { Length: > 0 } deltas)
+                        continue;
+
+                    morphOffsets ??= new global::CUE4Parse.UE4.Objects.Core.Math.FVector[vertices.Length];
+                    for (var di = 0; di < deltas.Length; di++)
+                    {
+                        var delta = deltas[di];
+                        if (delta.SourceIdx < (uint)morphOffsets.Length)
+                            morphOffsets[delta.SourceIdx] += delta.PositionDelta * weight;
+                    }
+                    MorphTargetsApplied++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning("Failed to apply morph targets on {Mesh}: {Message}", skeletalMesh.Name, ex.Message);
+            }
+        }
         
-        var buildVertices = new List<float>(vertices.Length * 28);
+        var buildVertices = new List<float>(vertices.Length * 33);
 
         for (var vertexIndex = 0; vertexIndex < vertices.Length; vertexIndex++)
         {
             var vertex = vertices[vertexIndex];
-            var position = vertex.Position * 0.01f;
+            var position = morphOffsets is not null
+                ? (vertex.Position + morphOffsets[vertexIndex]) * 0.01f
+                : vertex.Position * 0.01f;
             var normal = vertex.Normal;
             var tangent = vertex.Tangent;
             var uv = vertex.Uv;
             var materialLayer = extraUVs.Length > 0 ? extraUVs[0][vertexIndex].U : 0;
+            var normalW = normal.W < 0f ? -1f : 1f;
+            var vc = vertColors is not null && vertexIndex < vertColors.Length
+                ? vertColors[vertexIndex]
+                : new global::CUE4Parse.UE4.Objects.Core.Math.FColor(255, 255, 255, 255);
 
             buildVertices.AddRange([
                 position.X, position.Z, position.Y,
-                normal.X, normal.Z, normal.Y,
+                normal.X, normal.Z, normal.Y, normalW,
                 tangent.X, tangent.Z, tangent.Y,
                 uv.U, uv.V,
-                materialLayer
+                materialLayer,
+                vc.R / 255f, vc.G / 255f, vc.B / 255f, vc.A / 255f
             ]);
 
             PackInfluences(vertex, buildVertices);
@@ -89,6 +147,7 @@ public class SkeletalMeshRenderer : MeshRenderer
         for (var sectionIndex = 0; sectionIndex < sections.Length; sectionIndex++)
         {
             var section = sections[sectionIndex];
+            if (section.IsDisabled) continue;
             Sections.Add(new Section(section.MaterialIndex, section.NumFaces * 3, section.FirstIndex));
 
             UMaterialInterface? resolvedMaterial = null;
@@ -119,6 +178,42 @@ public class SkeletalMeshRenderer : MeshRenderer
         {
             Play(animation, skeletalMesh);
         }
+    }
+
+    public SkeletalMeshRenderer(SkeletalMeshSnapshot snapshot, RenderMaterial[] materials)
+        : base(ShaderProgram.GetOrCreate("skinned", "shader"))
+    {
+        BoundingBox = snapshot.BoundingBox;
+        Pose = new SkeletalPoseEvaluator(snapshot.Skeleton);
+        HasCoreBodySkeleton = snapshot.Skeleton.HasCoreBodySkeleton;
+        _uploadBones = new Matrix4[Pose.BoneCount];
+        Array.Fill(_uploadBones, Matrix4.Identity);
+        Vertices = snapshot.Vertices;
+        Indices = snapshot.Indices;
+        Sections = new List<Section>(snapshot.Sections);
+        Materials = materials.Length > 0 ? materials : [];
+    }
+
+    public bool TryExportSnapshot(out SkeletalMeshSnapshot snapshot)
+    {
+        if (!TryReadBackBuffers(out var verts, out var inds) || verts.Length == 0 || inds.Length == 0)
+        {
+            snapshot = null!;
+            return false;
+        }
+        snapshot = new SkeletalMeshSnapshot(
+            BoundingBox,
+            verts,
+            inds,
+            new List<Section>(Sections),
+            Pose.ExportSkeletonSnapshot());
+        return true;
+    }
+
+    public void PlayBaked(BakedAnimClip clip, bool loop = true, float speed = 1f)
+    {
+        Pose.PlayBaked(clip, loop, speed);
+        UploadBoneMatrices(Pose.SkinMatrices);
     }
 
     public void Play(UAnimationAsset animation, USkeletalMesh mesh, bool loop = true, float speed = 1f)
@@ -178,25 +273,68 @@ public class SkeletalMeshRenderer : MeshRenderer
             Shader.Use();
             material.SetUniforms(Shader);
         }
+        RefreshToonFlag();
+    }
+
+    private void RefreshToonFlag()
+    {
+        _hasToonSections = false;
+        for (var i = 0; i < Sections.Count; i++)
+        {
+            if (Materials.Length == 0) break;
+            var mat = Materials[Math.Clamp(Sections[i].MaterialIndex, 0, Materials.Length - 1)];
+            if (mat.ShadingModelId == RenderMaterial.ShadingModelToon && !mat.IsTranslucent && !mat.IsShadowProxy)
+            {
+                _hasToonSections = true;
+                break;
+            }
+        }
     }
 
     public override void Update(float deltaTime)
     {
         base.Update(deltaTime);
 
-        if (Pose.Sequence is null)
+        var needsUpload = false;
+        if (Pose.Sequence is not null || Pose.ActiveBakedClip is not null)
         {
-            AfterAnimationUpdate?.Invoke(deltaTime);
-            return;
+            if (Pose.IsPlaying)
+            {
+                Pose.Update(deltaTime);
+                needsUpload = true;
+            }
+            else if ((Core.Scene.CurrentRenderSettings.EnableDynamicBones && Pose.DynamicBones.DynamicBoneCount > 0)
+                     || (Core.Scene.CurrentRenderSettings.FacialAnimations && Pose.FacialEvaluator is not null))
+            {
+                // Keep natural blinking & dynamic bones alive even when an emote is paused or finished!
+                Pose.AdvanceWallClock(deltaTime);
+                Pose.SampleCurrent();
+                needsUpload = true;
+            }
+        }
+        else if ((Core.Scene.CurrentRenderSettings.FacialAnimations && Pose.FacialEvaluator is not null)
+                 || (Core.Scene.CurrentRenderSettings.EnableDynamicBones && Pose.DynamicBones.DynamicBoneCount > 0))
+        {
+            Pose.Update(deltaTime);
+            needsUpload = true;
         }
 
-        if (Pose.IsPlaying)
-            Pose.Update(deltaTime);
-
-        // Always upload after sampling so scrub / section jumps (while paused) stay visible.
-        UploadBoneMatrices(Pose.SkinMatrices);
+        if (needsUpload)
+        {
+            var settings = Core.Scene.CurrentRenderSettings;
+            var worldMat = Component?.WorldMatrix ?? Matrix4.Identity;
+            var extColliders = ExternalColliderProvider?.Invoke();
+            Pose.SolveDynamicBones(deltaTime, worldMat, extColliders, settings.EnableDynamicBones, settings.DynamicBonesStrength);
+            UploadBoneMatrices(Pose.SkinMatrices);
+        }
 
         AfterAnimationUpdate?.Invoke(deltaTime);
+    }
+
+    public void RefreshGroundOffsetFromSource()
+    {
+        if (Pose.SyncGroundOffsetFromSource())
+            UploadBoneMatrices(Pose.SkinMatrices);
     }
 
     private void UploadBoneMatrices(Matrix4[] skinMatrices)
@@ -211,10 +349,11 @@ public class SkeletalMeshRenderer : MeshRenderer
     protected override void BuildMesh()
     {
         RegisterAttribute("Position", 3, VertexAttribPointerType.Float);
-        RegisterAttribute("Normal", 3, VertexAttribPointerType.Float);
+        RegisterAttribute("Normal", 4, VertexAttribPointerType.Float);
         RegisterAttribute("Tangent", 3, VertexAttribPointerType.Float);
         RegisterAttribute("TexCoord", 2, VertexAttribPointerType.Float);
         RegisterAttribute("MaterialLayer", 1, VertexAttribPointerType.Float);
+        RegisterAttribute("VertexColor", 4, VertexAttribPointerType.Float);
         RegisterAttribute("BoneIndices0", 4, VertexAttribPointerType.Float);
         RegisterAttribute("BoneIndices1", 4, VertexAttribPointerType.Float);
         RegisterAttribute("BoneWeights0", 4, VertexAttribPointerType.Float);
@@ -230,29 +369,207 @@ public class SkeletalMeshRenderer : MeshRenderer
         _boneBuffer.BindBufferBase();
     }
 
+    public override void RenderShadow(ShaderProgram shadowShader)
+    {
+        if (IndexCount == 0 || Sections.Count == 0 || VertexArray is null) return;
+
+        _boneBuffer.BindBufferBase();
+        shadowShader.SetUniform("uInstanced", 0);
+        shadowShader.SetUniform("uSkinned", 1);
+        shadowShader.SetMatrix4("uTransform", Component.WorldMatrix);
+        shadowShader.SetUniform("uAlphaMask", 0);
+        VertexArray.Bind();
+
+        foreach (var section in Sections)
+        {
+            if (Materials.Length > 0)
+            {
+                var mat = Materials[Math.Clamp(section.MaterialIndex, 0, Materials.Length - 1)];
+                // Skip translucent glass (windshields/lenses) & shadow proxies so studio light illuminates car interiors cleanly!
+                if (mat.IsTranslucent || mat.IsShadowProxy)
+                    continue;
+            }
+            GL.DrawElements(PrimitiveType.Triangles, section.FaceCount, DrawElementsType.UnsignedInt, section.FirstFaceIndexPtr);
+        }
+
+        shadowShader.SetUniform("uSkinned", 0);
+    }
+
+    public bool DeferTranslucentPass { get; set; }
+    public bool HasTranslucentSections { get; private set; }
+    private bool _onlyTranslucentPass;
+
+    private void RenderTranslucentSections(bool globalCull)
+    {
+        GL.Enable(EnableCap.Blend);
+        GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+        GL.DepthMask(false);
+        if (globalCull)
+            GL.Disable(EnableCap.CullFace);
+
+        foreach (var section in Sections)
+        {
+            var mat = Materials[Math.Clamp(section.MaterialIndex, 0, Materials.Length - 1)];
+            if (!mat.IsTranslucent || mat.IsShadowProxy) continue;
+            if (mat.IsAdditive)
+                GL.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.One, BlendingFactor.Zero, BlendingFactor.One);
+            else
+                GL.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+            mat.SetUniforms(Shader);
+            mat.Bind();
+            GL.DrawElements(PrimitiveType.Triangles, section.FaceCount, DrawElementsType.UnsignedInt, section.FirstFaceIndexPtr);
+        }
+
+        GL.DepthMask(true);
+        GL.Disable(EnableCap.Blend);
+        if (globalCull)
+            GL.Enable(EnableCap.CullFace);
+    }
+
+    public void RenderDeferredTranslucent(CameraComponent camera)
+    {
+        if (!HasTranslucentSections || IndexCount == 0 || Sections.Count == 0 || Materials.Length == 0)
+            return;
+
+        _onlyTranslucentPass = true;
+        try
+        {
+            Render(camera);
+        }
+        finally
+        {
+            _onlyTranslucentPass = false;
+        }
+    }
+
     protected override void RenderGeometry(CameraComponent camera)
     {
         if (IndexCount == 0 || Sections.Count == 0) return;
 
         VertexArray.Bind();
         var globalCull = Core.Scene.CurrentRenderSettings.BackfaceCulling;
+        if (_onlyTranslucentPass)
+        {
+            RenderTranslucentSections(globalCull);
+            return;
+        }
+        var hasTranslucent = false;
 
+        // Pass 1: Opaque and alpha-masked sections (write depth)
         foreach (var section in Sections)
         {
             var twoSided = false;
             if (Materials.Length > 0)
             {
                 var mat = Materials[Math.Clamp(section.MaterialIndex, 0, Materials.Length - 1)];
-                twoSided = mat.IsMasked || mat.IsTranslucent;
+                if (mat.IsShadowProxy) continue;
+                if (mat.IsTranslucent)
+                {
+                    hasTranslucent = true;
+                    continue;
+                }
+                twoSided = mat.IsMasked || mat.IsTwoSidedFoliage || mat.IsTwoSided;
                 if (twoSided && globalCull)
                     GL.Disable(EnableCap.CullFace);
                 mat.SetUniforms(Shader);
                 mat.Bind();
             }
             GL.DrawElements(PrimitiveType.Triangles, section.FaceCount, DrawElementsType.UnsignedInt, section.FirstFaceIndexPtr);
+
+            // Real 5-shell extruded 3D fur pass for Sidekick materials with cooked UseFurShells + FurShellMap!
+            if (Materials.Length > 0)
+            {
+                var vm = Core.Scene.CurrentRenderSettings.ViewMode;
+                var furMat = Materials[Math.Clamp(section.MaterialIndex, 0, Materials.Length - 1)];
+                if (furMat.IsCompanionFurShell && furMat.FurShellMap is not null
+                    && vm is Core.ERenderViewMode.Lit or Core.ERenderViewMode.Unlit or Core.ERenderViewMode.Normals)
+                {
+                    furMat.FurShellMap.Bind(TextureUnit.Texture12);
+                    const int shells = 5;
+                    for (var si = 1; si <= shells; si++)
+                    {
+                        var layerFrac = si / (float)shells;
+                        Shader.SetUniform("uShellOffset", furMat.FurShellMaxLength * layerFrac);
+                        Shader.SetUniform("uShellLayer", layerFrac);
+                        GL.DrawElements(PrimitiveType.Triangles, section.FaceCount, DrawElementsType.UnsignedInt, section.FirstFaceIndexPtr);
+                    }
+                    Shader.SetUniform("uShellOffset", 0f);
+                    Shader.SetUniform("uShellLayer", 0f);
+                }
+            }
+
             if (twoSided && globalCull)
                 GL.Enable(EnableCap.CullFace);
         }
+
+        HasTranslucentSections = hasTranslucent;
+
+        // Inverted-hull ink outlines ONLY for ShadingModelToon (6) anime characters (0 cost when no Toon section exists!).
+        if (_hasToonSections
+            && Core.Scene.CurrentRenderSettings.ViewMode == Core.ERenderViewMode.Lit
+            && !Core.Scene.CurrentRenderSettings.EnableCelShading
+            && Core.Scene.CurrentRenderSettings.ToonOutlineThickness > 0.01f)
+        {
+            RenderToonOutlines(camera, globalCull);
+        }
+
+        // Pass 2: Translucent sections (car windows, water/slime skins, headlight lenses, glass visors, FX).
+        // When MeshRenderSystem defers this pass, it runs AFTER GridRenderer so the floor grid never cuts through translucent skins!
+        if (hasTranslucent && !DeferTranslucentPass)
+            RenderTranslucentSections(globalCull);
+    }
+
+    private void RenderToonOutlines(CameraComponent camera, bool globalCull)
+    {
+        if (_toonOutlineShader is null)
+        {
+            _toonOutlineShader = ShaderProgram.GetOrCreate("toon_outline", "toon_outline");
+            _toonOutlineShader.Generate();
+            _toonOutlineShader.Link();
+        }
+        else if (!_toonOutlineShader.IsLinked)
+        {
+            _toonOutlineShader.Generate();
+            _toonOutlineShader.Link();
+        }
+        if (!_toonOutlineShader.IsLinked) return;
+
+        var view = ActiveFrameId != 0 ? CachedViewMatrix : camera.ViewMatrix();
+        var proj = ActiveFrameId != 0 ? CachedProjectionMatrix : camera.ProjectionMatrix();
+        _toonOutlineShader.Use();
+        _toonOutlineShader.SetMatrix4("uTransform", Component.WorldMatrix);
+        _toonOutlineShader.SetMatrix4("uView", view);
+        _toonOutlineShader.SetMatrix4("uProjection", proj);
+        _toonOutlineShader.SetUniform3("uCameraPosition", camera.WorldPosition);
+        _toonOutlineShader.SetUniform("uHdrActive", Core.Scene.IsHdrActive ? 1 : 0);
+        _toonOutlineShader.SetUniform("uOutlineScale", Core.Scene.CurrentRenderSettings.ToonOutlineThickness);
+        _toonOutlineShader.SetUniform("diffuse0", 0);
+        _boneBuffer.BindBufferBase();
+
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(TriangleFace.Front);
+        GL.DepthMask(true);
+
+        foreach (var section in Sections)
+        {
+            var mat = Materials[Math.Clamp(section.MaterialIndex, 0, Materials.Length - 1)];
+            if (mat.ShadingModelId != RenderMaterial.ShadingModelToon || mat.IsTranslucent || mat.IsShadowProxy)
+                continue;
+            var diffTex = mat.Diffuse[0] ?? RenderMaterial.DefaultDiffuse.Value;
+            diffTex.Bind(TextureUnit.Texture0);
+            _toonOutlineShader.SetUniform("uHasAlphaMask", mat.IsMasked ? 1 : 0);
+            _toonOutlineShader.SetUniform("uAlphaCutoff", mat.AlphaCutoff);
+            _toonOutlineShader.SetUniform3("uBaseColorTint", mat.BaseColorTint);
+            GL.DrawElements(PrimitiveType.Triangles, section.FaceCount, DrawElementsType.UnsignedInt, section.FirstFaceIndexPtr);
+        }
+
+        GL.CullFace(TriangleFace.Back);
+        if (!globalCull)
+            GL.Disable(EnableCap.CullFace);
+
+        // Restore primary skinned shader for any subsequent translucent pass in the same draw
+        Shader.Use();
+        _boneBuffer.BindBufferBase();
     }
 
     public override void Destroy()

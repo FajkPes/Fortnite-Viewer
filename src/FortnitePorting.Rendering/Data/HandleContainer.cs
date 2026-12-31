@@ -4,6 +4,7 @@ namespace FortnitePorting.Rendering.Data;
 public class HandleContainer
 {
     protected int _handle;
+    public int Handle => _handle;
 
     public virtual void Generate()
     {

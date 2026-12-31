@@ -253,7 +253,12 @@ public partial class ChatService : ObservableObject, IService
                 }
 
 
-                TypingUsers = [..newTypingUsers];
+                TaskService.PostDispatcher(() =>
+                {
+                    TypingUsers.Clear();
+                    foreach (var u in newTypingUsers)
+                        TypingUsers.Add(u);
+                });
             });
         });
 

@@ -28,33 +28,41 @@ public partial class TextureContainer : ObservableObject
     [ObservableProperty] private bool _showGreenChannel = true;
     [ObservableProperty] private bool _showBlueChannel = true;
     [ObservableProperty] private bool _showAlphaChannel = true;
+    private bool _suppressUpdates;
     
     public void Update()
     {
-        ShowRedChannel = true;
-        ShowGreenChannel = true;
-        ShowBlueChannel = true;
-        ShowAlphaChannel = true;
-        
-        if (Texture.PlatformData.Mips.Length > 0)
+        _suppressUpdates = true;
+        try
         {
-            var firstMip = Texture.GetFirstMip();
-            MinimumMip = Texture.PlatformData.Mips.IndexOf(firstMip);
-            MaximumMip = Texture.PlatformData.Mips.Length - 1;
-            MaximumLayer = Texture.PlatformData.Mips[MinimumMip].SizeZ - 1;
-        
-            if (TargetMipIndex < MinimumMip || TargetMipIndex > MaximumMip)
-                TargetMipIndex = MinimumMip;
+            ShowRedChannel = true;
+            ShowGreenChannel = true;
+            ShowBlueChannel = true;
+            ShowAlphaChannel = true;
+            
+            if (Texture.PlatformData.Mips.Length > 0)
+            {
+                var firstMip = Texture.GetFirstMip();
+                MinimumMip = Texture.PlatformData.Mips.IndexOf(firstMip);
+                MaximumMip = Texture.PlatformData.Mips.Length - 1;
+                MaximumLayer = Texture.PlatformData.Mips[MinimumMip].SizeZ - 1;
+            
+                if (TargetMipIndex < MinimumMip || TargetMipIndex > MaximumMip)
+                    TargetMipIndex = MinimumMip;
+            }
+            else
+            {
+                MinimumMip = 0;
+                MaximumMip = 0;
+                MaximumLayer = 0;
+                TargetMipIndex = 0;
+                TargetLayerIndex = 0;
+            }
         }
-        else
+        finally
         {
-            MinimumMip = 0;
-            MaximumMip = 0;
-            MaximumLayer = 0;
-            TargetMipIndex = 0;
-            TargetLayerIndex = 0;
+            _suppressUpdates = false;
         }
-        
         
         UpdateTextureInfo();
         UpdateBitmap();
@@ -68,7 +76,9 @@ public partial class TextureContainer : ObservableObject
 
         if (Texture is UTextureCube) bitmap = bitmap.ToPanorama();
 
+        var oldOriginal = OriginalBitmap;
         OriginalBitmap = bitmap.ToWriteableBitmap();
+        oldOriginal?.Dispose();
     }
 
     private CTexture? UpdateTexture2D()
@@ -87,83 +97,85 @@ public partial class TextureContainer : ObservableObject
             : textureArray.DecodeTextureArray();
         if (textures == null || textures.Length == 0) return null;
         
-        return textures.Length < TargetLayerIndex ? textures[0] : textures[TargetLayerIndex];
+        return (TargetLayerIndex < 0 || TargetLayerIndex >= textures.Length) ? textures[0] : textures[TargetLayerIndex];
     }
 
     private unsafe void UpdateBitmap()
     {
         if (OriginalBitmap is null) return;
 
-       var bitmap = new WriteableBitmap(OriginalBitmap.PixelSize, OriginalBitmap.Dpi, PixelFormat.Bgra8888, AlphaFormat.Unpremul);
+        var bitmap = new WriteableBitmap(OriginalBitmap.PixelSize, OriginalBitmap.Dpi, PixelFormat.Bgra8888, AlphaFormat.Unpremul);
 
         using (var framebuffer = bitmap.Lock())
         {
             OriginalBitmap.CopyPixels(framebuffer, AlphaFormat.Unpremul);
 
-            var enabledColorChannelCount = new[] { ShowRedChannel, ShowGreenChannel, ShowBlueChannel }.Count(boolean => boolean);
-            var width = bitmap.PixelSize.Width;
-            var height = bitmap.PixelSize.Height;
-            var rowBytes = framebuffer.RowBytes;
-            var ptr = (byte*) framebuffer.Address;
-
-            for (var y = 0; y < height; y++)
+            var enabledColorChannelCount = (ShowRedChannel ? 1 : 0) + (ShowGreenChannel ? 1 : 0) + (ShowBlueChannel ? 1 : 0);
+            if (!(enabledColorChannelCount == 3 && ShowAlphaChannel))
             {
-                var row = ptr + y * rowBytes;
-                for (var x = 0; x < width; x++)
+                var width = bitmap.PixelSize.Width;
+                var height = bitmap.PixelSize.Height;
+                var rowBytes = framebuffer.RowBytes;
+                var ptr = (byte*) framebuffer.Address;
+                var showR = ShowRedChannel;
+                var showG = ShowGreenChannel;
+                var showB = ShowBlueChannel;
+                var showA = ShowAlphaChannel;
+
+                Parallel.For(0, height, y =>
                 {
-                    var colorIndex = x * 4;
-
-                    var blue = row[colorIndex + 0];
-                    var green = row[colorIndex + 1];
-                    var red = row[colorIndex + 2];
-
-                    switch (enabledColorChannelCount)
+                    var row = ptr + y * rowBytes;
+                    for (var x = 0; x < width; x++)
                     {
-                        case 1:
-                        {
-                            byte targetColor = 0;
-                            if (ShowRedChannel)
-                                targetColor = red;
-                            else if (ShowGreenChannel)
-                                targetColor = green;
-                            else if (ShowBlueChannel)
-                                targetColor = blue;
+                        var colorIndex = x * 4;
 
-                            row[colorIndex + 0] = targetColor;
-                            row[colorIndex + 1] = targetColor;
-                            row[colorIndex + 2] = targetColor;
+                        var blue = row[colorIndex + 0];
+                        var green = row[colorIndex + 1];
+                        var red = row[colorIndex + 2];
 
-                            if (!ShowAlphaChannel) row[colorIndex + 3] = 255;
-                            break;
-                        }
-                        case 0 when ShowAlphaChannel:
+                        switch (enabledColorChannelCount)
                         {
-                            var alpha = row[colorIndex + 3];
-                            row[colorIndex + 0] = alpha;
-                            row[colorIndex + 1] = alpha;
-                            row[colorIndex + 2] = alpha;
-                            row[colorIndex + 3] = 255;
-                            break;
-                        }
-                        default:
-                        {
-                            if (!ShowBlueChannel) row[colorIndex] = 0;
-                            if (!ShowGreenChannel) row[colorIndex + 1] = 0;
-                            if (!ShowRedChannel) row[colorIndex + 2] = 0;
-                            if (!ShowAlphaChannel) row[colorIndex + 3] = 255;
-                            break;
+                            case 1:
+                            {
+                                var targetColor = showR ? red : (showG ? green : blue);
+                                row[colorIndex + 0] = targetColor;
+                                row[colorIndex + 1] = targetColor;
+                                row[colorIndex + 2] = targetColor;
+                                if (!showA) row[colorIndex + 3] = 255;
+                                break;
+                            }
+                            case 0 when showA:
+                            {
+                                var alpha = row[colorIndex + 3];
+                                row[colorIndex + 0] = alpha;
+                                row[colorIndex + 1] = alpha;
+                                row[colorIndex + 2] = alpha;
+                                row[colorIndex + 3] = 255;
+                                break;
+                            }
+                            default:
+                            {
+                                if (!showB) row[colorIndex] = 0;
+                                if (!showG) row[colorIndex + 1] = 0;
+                                if (!showR) row[colorIndex + 2] = 0;
+                                if (!showA) row[colorIndex + 3] = 255;
+                                break;
+                            }
                         }
                     }
-                }
+                });
             }
         }
 
+        var oldDisplay = DisplayBitmap;
         DisplayBitmap = bitmap;
+        oldDisplay?.Dispose();
     }
     
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        if (_suppressUpdates) return;
         
         switch (e.PropertyName)
         {

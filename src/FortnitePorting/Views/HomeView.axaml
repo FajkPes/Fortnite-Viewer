@@ -42,12 +42,17 @@
                        IsVisible="{Binding !UEParse.FinishedLoading}"/>
             
             <ProgressBar Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Height="8"
-                         IsVisible="{Binding !UEParse.FinishedLoading}"
                          Margin="{ext:Space 0, 1, 0, 0}"
                          MinWidth="500"
                          Value="{Binding UEParse.Progress}"
                          Minimum="0"
                          Maximum="100">
+                <ProgressBar.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="!UEParse.FinishedLoading" />
+                        <Binding Path="!UEParse.IsOfflineMode" />
+                    </MultiBinding>
+                </ProgressBar.IsVisible>
                 <ProgressBar.Transitions>
                     <Transitions>
                         <DoubleTransition Property="Value" Duration="0:0:5" Easing="CubicEaseOut" />

@@ -682,7 +682,7 @@ public class VirtualizingWrapPanel : VirtualizingPanel
         {
             // Since ItemWidth and ItemHeight are set, we simply compute the actual size
             var uLength = viewport.viewportUVEnd.U;
-            var estimatedItemsPerU = (int)(uLength / estimatedSize.U);
+            var estimatedItemsPerU = Math.Max(1, estimatedSize.U > 0 ? (int)(uLength / estimatedSize.U) : 1);
             var estimatedULanes = Math.Ceiling((double)itemCount / estimatedItemsPerU);
             sizeUV.U = estimatedItemsPerU * estimatedSize.U;
             sizeUV.V = estimatedULanes * estimatedSize.V;

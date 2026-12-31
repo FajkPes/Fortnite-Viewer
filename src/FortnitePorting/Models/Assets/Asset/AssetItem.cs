@@ -155,33 +155,39 @@ public class AssetItem : Base.BaseAssetItem
             return existingBackground;
         }
         
-        var skiaBitmap = new SKBitmap(128, 160, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using var skiaBitmap = new SKBitmap(128, 160, SKColorType.Rgba8888, SKAlphaType.Opaque);
         using (var canvas = new SKCanvas(skiaBitmap))
         {
             var backgroundRect = new SKRect(0, 0, skiaBitmap.Width, skiaBitmap.Height);
             if (Series?.Colors is { } colors)
             {
-                if (Series?.BackgroundTexture.LoadOrDefault<UTexture2D>() is { } seriesBackground)
+                if (Series?.BackgroundTexture.LoadOrDefault<UTexture2D>() is { } seriesBackground
+                    && seriesBackground.Decode(maxMipSize: 256)?.ToSkBitmap() is { } seriesBgSk)
                 {
-                    canvas.DrawBitmap(seriesBackground.Decode()?.ToSkBitmap(), backgroundRect);
+                    using (seriesBgSk)
+                        canvas.DrawBitmap(seriesBgSk, backgroundRect);
                 }
                 else
                 {
-                    
-                    var backgroundPaint = new SKPaint { Shader = SkiaExtensions.RadialGradient(skiaBitmap.Height, colors.Color1, colors.Color3) };
+                    using var shader = SkiaExtensions.RadialGradient(skiaBitmap.Height, colors.Color1, colors.Color3);
+                    using var backgroundPaint = new SKPaint { Shader = shader };
                     canvas.DrawRect(backgroundRect, backgroundPaint);
                 }
             }
             else
             {
-                var backgroundPaint = new SKPaint { Shader = SkiaExtensions.RadialGradient(skiaBitmap.Height, InnerBackgroundColor, OuterBackgroundColor) };
+                using var shader = SkiaExtensions.RadialGradient(skiaBitmap.Height, InnerBackgroundColor, OuterBackgroundColor);
+                using var backgroundPaint = new SKPaint { Shader = shader };
                 canvas.DrawRect(backgroundRect, backgroundPaint);
             }
-            
         }
 
         var bitmap = skiaBitmap.ToWriteableBitmap();
-        BackgroundCache.TryAdd(backgroundKey, bitmap);
+        if (!BackgroundCache.TryAdd(backgroundKey, bitmap))
+        {
+            bitmap.Dispose();
+            return BackgroundCache[backgroundKey];
+        }
         return bitmap;
     }
 

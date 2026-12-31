@@ -18,8 +18,9 @@ void main()
 {
     mat4 viewInv = inverse(u_View);
     mat4 projInv = inverse(u_Proj);
-    vNearPoint = UnprojectPoint(vPos.xy, 0.0, viewInv, projInv);
+    // OpenGL NDC depth spans -1 (near) to +1 (far)
+    vNearPoint = UnprojectPoint(vPos.xy, -1.0, viewInv, projInv);
     vFarPoint = UnprojectPoint(vPos.xy, 1.0, viewInv, projInv);
-    // Exact far-plane depth (1.0) enables 100% Hardware Early-Z rejection behind all opaque world geometry!
-    gl_Position = vec4(vPos.xy, 1.0, 1.0);
+    // Keep strictly inside clip volume (0.999999 < 1.0) so far-plane precision never drops the sky quad!
+    gl_Position = vec4(vPos.xy, 0.999999, 1.0);
 }

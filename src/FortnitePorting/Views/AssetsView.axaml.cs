@@ -38,13 +38,13 @@ public partial class AssetsView : ViewBase<AssetsViewModel>
             ChangeTab(enumType);
         });
 
-        PointerWheelChangedEvent.AddClassHandler<TopLevel>((_, args) =>
+        AddHandler(PointerWheelChangedEvent, (_, args) =>
         {
             if ((args.KeyModifiers & KeyModifiers.Control) == 0) return;
 
             ViewModel.AdjustAssetScale(args.Delta.Y > 0);
             args.Handled = true;
-        }, handledEventsToo: true);
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         AssetsListBox.AddHandler(PointerPressedEvent, OnAssetItemPressed, RoutingStrategies.Tunnel);
         AssetsListBox.AddHandler(PointerMovedEvent, OnAssetItemPointerMoved, RoutingStrategies.Tunnel);

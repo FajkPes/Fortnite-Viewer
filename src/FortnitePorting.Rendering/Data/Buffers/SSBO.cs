@@ -8,15 +8,29 @@ public unsafe class SSBO<T>(uint _bindingPoint = 0) : HandleContainer
         _handle = GL.GenBuffer();
     }
 
+    private int _capacity;
+
     public override void Delete()
     {
+        if (_handle == 0) return;
         GL.DeleteBuffer(_handle);
+        _handle = 0;
+        _capacity = 0;
     }
 
     public void Fill(T[] data, BufferUsage usage = BufferUsage.DynamicDraw)
     {
         Bind();
-        GL.BufferData(BufferTarget.ShaderStorageBuffer, data.Length * sizeof(T), data, usage);
+        var bytes = data.Length * sizeof(T);
+        if (_capacity == bytes)
+        {
+            GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, bytes, data);
+        }
+        else
+        {
+            GL.BufferData(BufferTarget.ShaderStorageBuffer, bytes, data, usage);
+            _capacity = bytes;
+        }
     }
 
     public void Bind()

@@ -11,6 +11,14 @@ namespace FortnitePorting.Rendering.Components.Mesh;
 public class StaticMeshComponent : MeshComponent
 {
     public StaticMeshComponent(
+        FortnitePorting.Rendering.Cache.SharedStaticMeshGeometry sharedGeometry,
+        Dictionary<int, string>? overrideMaterialPaths = null,
+        List<(string Path, int Index)>? deferredTextureDataPaths = null)
+        : base(new StaticMeshRenderer(sharedGeometry, overrideMaterialPaths, deferredTextureDataPaths))
+    {
+    }
+
+    public StaticMeshComponent(
         UStaticMesh mesh,
         List<KeyValuePair<UBuildingTextureData, int>>? textureData = null,
         Dictionary<int, UMaterialInterface>? overrideMaterials = null,

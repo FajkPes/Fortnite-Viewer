@@ -23,6 +23,7 @@ public partial class SkeletalPoseEvaluator
         AnimEndTime = montageSection.AnimEndTime;
         PlayRate = montageSection.PlayRate;
         Loop = montageSection.Loop;
+        _sequenceRetargetedByCue4Parse = UseCue4ParseRetargetTracks && _targetRefSkeleton is not null && !Sequence.IsAdditive;
         Time = 0f;
         IsPlaying = true;
         SampleCurrent();
@@ -38,14 +39,59 @@ public partial class SkeletalPoseEvaluator
         return true;
     }
 
-    private static List<AnimMontageSection> BuildMontageSections(
-        UAnimMontage montage, USkeleton animationSkeleton, string[] meshBoneNames)
-    {
-        var montageSections = new List<AnimMontageSection>();
-        if (montage.CompositeSections is not { Length: > 0 })
-            return montageSections;
+    public static Func<string, UAnimSequence?>? PackageAnimSequenceLoader { get; set; }
+    public static string? LastMontageDiag { get; private set; }
 
-        TraverseSectionTree(montageSections, montage, animationSkeleton, meshBoneNames, montage.CompositeSections[0]);
+    private static List<AnimMontageSection> BuildMontageSections(
+        UAnimMontage montage, USkeleton animationSkeleton, string[] meshBoneNames, FReferenceSkeleton? targetRefSkeleton, out USkeleton? resolvedSkeleton)
+    {
+        LastMontageDiag = null;
+        resolvedSkeleton = null;
+        var montageSections = new List<AnimMontageSection>();
+        if (montage.CompositeSections is { Length: > 0 })
+        {
+            TraverseSectionTree(montageSections, montage, animationSkeleton, meshBoneNames, targetRefSkeleton, montage.CompositeSections[0], ref resolvedSkeleton);
+        }
+        else
+        {
+            LastMontageDiag = $"COMPOSITE_EMPTY({montage.Name})";
+        }
+        // Universal fallback: some cooked Fortnite versions (e.g. v43.12 BRCosmetics) leave CompositeSections[0].LinkedSequence
+        // unresolved while SlotAnimTracks[0].AnimSegments[0].AnimReference still points to the real UAnimSequence!
+        if (montageSections.Count == 0 && montage.SlotAnimTracks is { Length: > 0 })
+        {
+            foreach (var slot in montage.SlotAnimTracks)
+            {
+                if (slot?.AnimTrack?.AnimSegments is not { Length: > 0 } segs) continue;
+                foreach (var seg in segs)
+                {
+                    if (seg is null || !seg.AnimReference.TryLoad<UAnimSequence>(out var seq) || seq is null) continue;
+                    var effectiveSkel = seq.Skeleton.Load<USkeleton>() ?? animationSkeleton;
+                    resolvedSkeleton ??= effectiveSkel;
+                    var conv = effectiveSkel.ConvertAnims(seq).Sequences.FirstOrDefault();
+                    if (conv is null) { LastMontageDiag = $"SLOT_CONVERT_EMPTY({montage.Name}->{seq.Name})"; continue; }
+                    if (targetRefSkeleton is not null && !conv.IsAdditive)
+                        conv.RetargetTracks(targetRefSkeleton);
+                    var seqLen = AnimPlaybackRange.SequenceLength(conv);
+                    var start = Math.Clamp(seg.AnimStartTime, 0f, seqLen);
+                    var end = seg.AnimEndTime > 1e-6f ? Math.Clamp(seg.AnimEndTime, start, seqLen) : seqLen;
+                    var rate = (Math.Abs(seq.RateScale) < 1e-6f ? 1f : seq.RateScale) * (Math.Abs(seg.AnimPlayRate) < 1e-6f ? 1f : seg.AnimPlayRate);
+                    montageSections.Add(new AnimMontageSection
+                    {
+                        Name = slot.SlotName.Text,
+                        Sequence = conv,
+                        AnimStartTime = start,
+                        AnimEndTime = end,
+                        PlayRate = rate,
+                        Loop = true,
+                        TrackRemap = CreateTrackRemap(meshBoneNames, effectiveSkel, conv)
+                    });
+                    LastMontageDiag = $"SLOT_FALLBACK_OK({montage.Name}->{seq.Name})";
+                    return montageSections;
+                }
+            }
+            LastMontageDiag ??= $"SLOT_REF_NULL({montage.Name})";
+        }
         return montageSections;
     }
 
@@ -54,15 +100,52 @@ public partial class SkeletalPoseEvaluator
         UAnimMontage montage,
         USkeleton animationSkeleton,
         string[] meshBoneNames,
-        FCompositeSection currentSection)
+        FReferenceSkeleton? targetRefSkeleton,
+        FCompositeSection currentSection,
+        ref USkeleton? resolvedSkeleton)
     {
         var linkedSequence = currentSection.LinkedSequence.Load<UAnimSequence>();
         if (linkedSequence is null)
-            return;
+        {
+            var resObj = currentSection.LinkedSequence.ResolvedObject;
+            var resPath = resObj?.GetPathName();
+            if (!string.IsNullOrEmpty(resPath) && PackageAnimSequenceLoader is not null)
+                linkedSequence = PackageAnimSequenceLoader(resPath);
+            // Universal cross-plugin fallback (e.g. v43.12 BRCosmetics *_Montage whose /Game/ import fails to resolve in IoPackage)
+            if (linkedSequence is null && PackageAnimSequenceLoader is not null && montage.Owner?.Name is { Length: > 0 } ownerName)
+            {
+                var norm = ownerName.Replace('\\', '/');
+                if (norm.EndsWith("_Montage", StringComparison.OrdinalIgnoreCase))
+                    norm = norm[..^"_Montage".Length];
+                if (norm.StartsWith("/BRCosmetics/", StringComparison.OrdinalIgnoreCase))
+                    norm = "/Game/" + norm["/BRCosmetics/".Length..];
+                else if (norm.StartsWith("FortniteGame/Plugins/GameFeatures/BRCosmetics/Content/", StringComparison.OrdinalIgnoreCase))
+                    norm = "FortniteGame/Content/" + norm["FortniteGame/Plugins/GameFeatures/BRCosmetics/Content/".Length..];
+                linkedSequence = PackageAnimSequenceLoader(norm);
+                if (linkedSequence is not null)
+                    LastMontageDiag = $"PLUGIN_FALLBACK_OK({montage.Name}->{linkedSequence.Name})";
+            }
+            if (linkedSequence is null)
+            {
+                var rawObj = currentSection.LinkedSequence.Load();
+                LastMontageDiag = $"LINKED_NULL({montage.Name}, owner={montage.Owner?.Name ?? "null"}, sec={currentSection.SectionName.Text}, idx={currentSection.LinkedSequence?.Index}, res={resPath ?? "NULL"}, raw={rawObj?.GetType().Name ?? "NULL"})";
+                return;
+            }
+        }
 
-        var convertedSequence = animationSkeleton.ConvertAnims(linkedSequence).Sequences.FirstOrDefault();
+        // Always prefer the sequence's own cooked USkeleton when the montage's cross-plugin Skeleton import failed
+        // (fixes pretzel bone-index mismatch on v43.12 BRCosmetics montages falling back to mesh skeleton!).
+        var effectiveSkeleton = linkedSequence.Skeleton.Load<USkeleton>() ?? animationSkeleton;
+        resolvedSkeleton ??= effectiveSkeleton;
+        var convertedSequence = effectiveSkeleton.ConvertAnims(linkedSequence).Sequences.FirstOrDefault();
         if (convertedSequence is null)
+        {
+            LastMontageDiag = $"CONVERT_EMPTY({montage.Name}->{linkedSequence.Name}, skel={effectiveSkeleton.Name})";
             return;
+        }
+
+        if (targetRefSkeleton is not null && !convertedSequence.IsAdditive)
+            convertedSequence.RetargetTracks(targetRefSkeleton);
 
         var (animStartTime, animEndTime, playRate) = ResolveSectionPlayback(montage, currentSection, convertedSequence);
         var isLoopingSection = currentSection.SectionName == currentSection.NextSectionName || currentSection.NextSectionName.IsNone;
@@ -75,7 +158,7 @@ public partial class SkeletalPoseEvaluator
             AnimEndTime = animEndTime,
             PlayRate = playRate,
             Loop = isLoopingSection,
-            TrackRemap = CreateTrackRemap(meshBoneNames, animationSkeleton, convertedSequence)
+            TrackRemap = CreateTrackRemap(meshBoneNames, effectiveSkeleton, convertedSequence)
         });
 
         if (isLoopingSection)
@@ -88,7 +171,7 @@ public partial class SkeletalPoseEvaluator
         if (montageSections.Any(section => section.Name.Equals(nextSection.SectionName.Text, StringComparison.OrdinalIgnoreCase)))
             return;
 
-        TraverseSectionTree(montageSections, montage, animationSkeleton, meshBoneNames, nextSection);
+        TraverseSectionTree(montageSections, montage, effectiveSkeleton, meshBoneNames, targetRefSkeleton, nextSection, ref resolvedSkeleton);
     }
 
     private static (float AnimStart, float AnimEnd, float PlayRate) ResolveSectionPlayback(

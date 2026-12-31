@@ -183,7 +183,8 @@ public partial class FileBrowserContext : ObservableObject
             .Select(item => item
                 .WhenAnyValue(x => x.IsChecked)
                 .Select(_ => Unit.Default))
-            .Merge();
+            .Merge()
+            .Throttle(TimeSpan.FromMilliseconds(50), RxApp.TaskpoolScheduler);
 
         var assetFilter = this
             .WhenAnyValue(

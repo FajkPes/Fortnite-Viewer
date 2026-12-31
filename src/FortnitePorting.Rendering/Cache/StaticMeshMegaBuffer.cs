@@ -9,8 +9,44 @@ namespace FortnitePorting.Rendering.Cache;
 /// </summary>
 public static unsafe class StaticMeshMegaBuffer
 {
-    public const int FloatsPerVertex = 12; // Pos(3), Norm(3), Tan(3), UV(2), Layer(1) = 48 bytes
+    public const int FloatsPerVertex = 9; // Pos(3), Norm(10_10_10_2), Tan(10_10_10_2), UV(2), Layer(1), ColorRGBA8(1) = 36 bytes
     public const int BytesPerVertex = FloatsPerVertex * sizeof(float);
+
+    public static readonly float DefaultWhiteColorFloat = PackRgba8AsFloat(255, 255, 255, 255);
+
+    public static float PackInt2101010RevAsFloat(float x, float y, float z, int w2 = 1)
+    {
+        var lenSq = x * x + y * y + z * z;
+        if (lenSq > 1e-8f && MathF.Abs(lenSq - 1f) > 0.002f)
+        {
+            var invLen = 1f / MathF.Sqrt(lenSq);
+            x *= invLen;
+            y *= invLen;
+            z *= invLen;
+        }
+        uint ix = (uint)(Math.Clamp((int)MathF.Round(x * 511f), -511, 511) & 0x3FF);
+        uint iy = (uint)(Math.Clamp((int)MathF.Round(y * 511f), -511, 511) & 0x3FF);
+        uint iz = (uint)(Math.Clamp((int)MathF.Round(z * 511f), -511, 511) & 0x3FF);
+        uint iw = w2 < 0 ? 3u : 1u;
+        return BitConverter.UInt32BitsToSingle(ix | (iy << 10) | (iz << 20) | (iw << 30));
+    }
+
+    public static float PackRgba8AsFloat(byte r, byte g, byte b, byte a)
+    {
+        uint packed = r | ((uint)g << 8) | ((uint)b << 16) | ((uint)a << 24);
+        return BitConverter.UInt32BitsToSingle(packed);
+    }
+
+    public static OpenTK.Mathematics.Vector3 UnpackInt2101010RevFromFloat(float packed)
+    {
+        uint bits = BitConverter.SingleToUInt32Bits(packed);
+        int ix = ((int)(bits << 22)) >> 22;
+        int iy = ((int)(bits << 12)) >> 22;
+        int iz = ((int)(bits << 2)) >> 22;
+        var v = new OpenTK.Mathematics.Vector3(ix / 511f, iy / 511f, iz / 511f);
+        var lenSq = v.LengthSquared;
+        return lenSq > 1e-8f ? v / MathF.Sqrt(lenSq) : OpenTK.Mathematics.Vector3.UnitY;
+    }
 
     private static int _vao;
     private static int _vbo;
@@ -21,19 +57,51 @@ public static unsafe class StaticMeshMegaBuffer
     private static long _vertexCount;
     private static long _indexCount;
     private static bool _initialized;
+    public static int GrowCount { get; private set; }
+    public static long GrowMs { get; private set; }
 
     public static bool IsInitialized => _initialized && _vao != 0;
     public static int VaoHandle => _vao;
     public static long TotalVertices => _vertexCount;
     public static long TotalIndices => _indexCount;
+    public static long VertexCapacity => _vertexCapacity;
+    public static long IndexCapacity => _indexCapacity;
+
+    public static void ResetStats()
+    {
+        GrowCount = 0;
+        GrowMs = 0;
+    }
+
+    public static float[] ReadVertices(int baseVertex, int vertexCount)
+    {
+        if (!_initialized || _vbo == 0 || vertexCount <= 0) return [];
+        var data = new float[vertexCount * FloatsPerVertex];
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _vbo);
+        fixed (float* ptr = data)
+            GL.GetBufferSubData(BufferTarget.ArrayBuffer, (nint)((long)baseVertex * BytesPerVertex), (nint)((long)vertexCount * BytesPerVertex), ptr);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        return data;
+    }
+
+    public static uint[] ReadIndices(int firstIndex, int indexCount)
+    {
+        if (!_initialized || _ibo == 0 || indexCount <= 0) return [];
+        var data = new uint[indexCount];
+        GL.BindBuffer(BufferTarget.ElementArrayBuffer, _ibo);
+        fixed (uint* ptr = data)
+            GL.GetBufferSubData(BufferTarget.ElementArrayBuffer, (nint)((long)firstIndex * sizeof(uint)), (nint)((long)indexCount * sizeof(uint)), ptr);
+        GL.BindBuffer(BufferTarget.ElementArrayBuffer, 0);
+        return data;
+    }
 
     public static void EnsureInitialized()
     {
         if (_initialized) return;
 
-        // Initial capacities: 1M vertices (~48 MB) and 4M indices (~16 MB); auto-grows cleanly on GPU!
-        _vertexCapacity = 1_048_576;
-        _indexCapacity = 4_194_304;
+        // Pre-size generously: 4M vertices (~192 MB) and 16M indices (~64 MB) -> eliminates mid-stream GPU copy stalls on full BR maps!
+        _vertexCapacity = 4_194_304;
+        _indexCapacity = 16_777_216;
         _vertexCount = 0;
         _indexCount = 0;
 
@@ -54,22 +122,25 @@ public static unsafe class StaticMeshMegaBuffer
         _initialized = true;
     }
 
-    private static void ConfigureVaoAttributes()
+    public static void ConfigureVaoAttributes()
     {
         GL.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, BytesPerVertex, 0);
         GL.EnableVertexAttribArray(0);
-        GL.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, BytesPerVertex, 3 * sizeof(float));
+        GL.VertexAttribPointer(1, 4, VertexAttribPointerType.Int2101010Rev, true, BytesPerVertex, 12);
         GL.EnableVertexAttribArray(1);
-        GL.VertexAttribPointer(2, 3, VertexAttribPointerType.Float, false, BytesPerVertex, 6 * sizeof(float));
+        GL.VertexAttribPointer(2, 4, VertexAttribPointerType.Int2101010Rev, true, BytesPerVertex, 16);
         GL.EnableVertexAttribArray(2);
-        GL.VertexAttribPointer(3, 2, VertexAttribPointerType.Float, false, BytesPerVertex, 9 * sizeof(float));
+        GL.VertexAttribPointer(3, 2, VertexAttribPointerType.Float, false, BytesPerVertex, 20);
         GL.EnableVertexAttribArray(3);
-        GL.VertexAttribPointer(4, 1, VertexAttribPointerType.Float, false, BytesPerVertex, 11 * sizeof(float));
+        GL.VertexAttribPointer(4, 1, VertexAttribPointerType.Float, false, BytesPerVertex, 28);
         GL.EnableVertexAttribArray(4);
+        GL.VertexAttribPointer(5, 4, VertexAttribPointerType.UnsignedByte, true, BytesPerVertex, 32);
+        GL.EnableVertexAttribArray(5);
     }
 
     private static void GrowVertexBuffer(long requiredVerts)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var newCap = _vertexCapacity;
         while (newCap < requiredVerts)
             newCap *= 2;
@@ -94,10 +165,14 @@ public static unsafe class StaticMeshMegaBuffer
         GL.DeleteBuffer(_vbo);
         _vbo = newVbo;
         _vertexCapacity = newCap;
+        sw.Stop();
+        GrowCount++;
+        GrowMs += sw.ElapsedMilliseconds;
     }
 
     private static void GrowIndexBuffer(long requiredIndices)
     {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var newCap = _indexCapacity;
         while (newCap < requiredIndices)
             newCap *= 2;
@@ -121,6 +196,9 @@ public static unsafe class StaticMeshMegaBuffer
         GL.DeleteBuffer(_ibo);
         _ibo = newIbo;
         _indexCapacity = newCap;
+        sw.Stop();
+        GrowCount++;
+        GrowMs += sw.ElapsedMilliseconds;
     }
 
     public static bool Append(float[] vertices, uint[] indices, out int baseVertex, out int firstIndex)

@@ -48,7 +48,7 @@
         </Grid>
         
         <controls:DynamicFadeScrollViewer Grid.Row="2" x:Name="Scroll"
-                                      HorizontalScrollBarVisibility="Disabled"
+                                      HorizontalScrollBarVisibility="Auto"
                                       VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding Logs}" 
                           Margin="{ext:Space 1, 0}">

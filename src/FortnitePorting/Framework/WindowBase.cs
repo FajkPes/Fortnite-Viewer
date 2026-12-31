@@ -60,6 +60,9 @@ public static class WindowExtensions
     {
         public void BringToTop()
         {
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+            window.Activate();
             window.Topmost = true;
             window.Topmost = false;
         }

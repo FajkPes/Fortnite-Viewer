@@ -31,10 +31,12 @@ public partial class SidebarItemButton : UserControl, ISidebarItem
 
     public ObservableCollection<ISidebarItem> Items { get; } = [];
     
-    public readonly RoutedEvent<RoutedEventArgs> ItemPressedEvent =
+    private static readonly RoutedEvent<RoutedEventArgs> SharedItemPressedEvent =
         RoutedEvent.Register<Sidebar, RoutedEventArgs>(
             nameof(ItemPressed),
             RoutingStrategies.Bubble);
+
+    public readonly RoutedEvent<RoutedEventArgs> ItemPressedEvent = SharedItemPressedEvent;
 
     public event EventHandler ItemPressed
     {

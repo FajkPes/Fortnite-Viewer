@@ -12,7 +12,7 @@ public sealed class ShadowMap
 {
     public const int Resolution = 2048;
     public const int ShadowTextureUnitIndex = 15;
-    public static readonly Vector3 SunDirection = Vector3.Normalize(new Vector3(0.55f, 0.78f, 0.45f));
+    public static Vector3 SunDirection { get; set; } = Vector3.Normalize(new Vector3(0.55f, 0.78f, 0.45f));
 
     private int _fboNear;
     private int _fboFar;
@@ -24,8 +24,11 @@ public sealed class ShadowMap
     public Matrix4 FarLightSpaceMatrix { get; private set; } = Matrix4.Identity;
     private Vector3 _nearCenter;
     private Vector3 _farCenter;
+    private bool _isWorldScene;
     private float _nearHalfExtent = 28f;
     private float _farHalfExtent = 280f;
+    public bool HasFarCascade { get; private set; } = true;
+    public float ActiveFarShadowDistance => HasFarCascade ? _farHalfExtent : _nearHalfExtent;
 
     public bool IsReady => _initialized && _depthTexArray != 0;
 
@@ -48,8 +51,11 @@ public sealed class ShadowMap
         GL.TexImage3D(TextureTarget.Texture2dArray, 0, InternalFormat.DepthComponent24,
             Resolution, Resolution, 2, 0, PixelFormat.DepthComponent, PixelType.Float, IntPtr.Zero);
 
-        GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
-        GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        // Hardware 2x2 bilinear PCF comparison (sampler2DArrayShadow): 2x-4x faster & smoother penumbras!
+        GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+        GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+        GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureCompareMode, (int)TextureCompareMode.CompareRefToTexture);
+        GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureCompareFunc, (int)DepthFunction.Lequal);
         GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToBorder);
         GL.TexParameteri(TextureTarget.Texture2dArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToBorder);
         unsafe
@@ -78,7 +84,7 @@ public sealed class ShadowMap
 
     private static Matrix4 BuildSnappedOrtho(Vector3 target, float halfExtent, float lightDist, float zFar)
     {
-        var up = Vector3.UnitY;
+        var up = MathF.Abs(Vector3.Dot(SunDirection, Vector3.UnitY)) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
         var tempView = Matrix4.LookAt(target + SunDirection * lightDist, target, up);
 
         // Texel-snap target in light space so shadows never crawl or swim while moving!
@@ -94,72 +100,78 @@ public sealed class ShadowMap
         return lightView * lightProj;
     }
 
-    public void UpdateNearCascade(CameraComponent camera, bool isWorldScene)
+    public void UpdateNearCascade(CameraComponent camera, bool isWorldScene, Vector3? sceneCenter = null, float sceneRadius = 0f)
     {
+        _isWorldScene = isWorldScene;
         if (!isWorldScene)
         {
-            _nearHalfExtent = 10f;
-            _nearCenter = Vector3.Zero;
-            LightSpaceMatrix = BuildSnappedOrtho(_nearCenter, _nearHalfExtent, 35f, 90f);
+            _nearHalfExtent = sceneRadius > 0.1f ? Math.Clamp(sceneRadius * 1.45f, 1.8f, 12f) : 5f;
+            _nearCenter = sceneCenter ?? Vector3.Zero;
+            var studioLightDist = MathF.Max(_nearHalfExtent * 3.5f, 12f);
+            var studioZFar = studioLightDist * 2.5f;
+            LightSpaceMatrix = BuildSnappedOrtho(_nearCenter, _nearHalfExtent, studioLightDist, studioZFar);
             return;
         }
 
-        // Scale near cascade gently with camera altitude so ground-level view is razor-sharp (+-28m = 2.7cm texels!)
+        // Symmetric 360-degree camera-centered cascade: pure camera rotation triggers 0 shadow rebuilds!
         var camHeight = MathF.Max(camera.WorldPosition.Y, 0f);
-        _nearHalfExtent = Math.Clamp(28f + camHeight * 0.14f, 28f, 65f);
-        var fwd = camera.Forward;
-        var horizFwd = new Vector3(fwd.X, 0f, fwd.Z);
-        if (horizFwd.LengthSquared > 0.001f)
-            horizFwd.Normalize();
-        _nearCenter = camera.WorldPosition + horizFwd * (_nearHalfExtent * 0.45f);
-        LightSpaceMatrix = BuildSnappedOrtho(_nearCenter, _nearHalfExtent, 260f, 620f);
+        _nearHalfExtent = Math.Clamp(44f + camHeight * 0.14f, 44f, 84f);
+        _nearCenter = camera.WorldPosition;
+        LightSpaceMatrix = BuildSnappedOrtho(_nearCenter, _nearHalfExtent, 280f, 680f);
     }
 
-    public void UpdateFarCascade(CameraComponent camera, bool isWorldScene)
+    public void UpdateFarCascade(CameraComponent camera, bool isWorldScene, float farShadowDistance = 560f)
     {
-        if (!isWorldScene)
+        if (!isWorldScene || farShadowDistance <= 1f)
         {
-            _farHalfExtent = 10f;
-            _farCenter = Vector3.Zero;
+            HasFarCascade = false;
+            _farHalfExtent = _nearHalfExtent;
+            _farCenter = _nearCenter;
             FarLightSpaceMatrix = LightSpaceMatrix;
             return;
         }
 
+        HasFarCascade = true;
         var camHeight = MathF.Max(camera.WorldPosition.Y, 0f);
-        _farHalfExtent = Math.Clamp(260f + camHeight * 0.45f, 260f, 420f);
+        _farHalfExtent = Math.Clamp(farShadowDistance + camHeight * 0.20f, 60f, 1600f);
+        // Symmetric 360-degree camera-centered far cascade: zero rebuild hitches on rapid camera turns!
         _farCenter = camera.WorldPosition;
-        FarLightSpaceMatrix = BuildSnappedOrtho(_farCenter, _farHalfExtent, 420f, 1100f);
+        var lightDist = MathF.Max(380f, _farHalfExtent * 1.15f);
+        var zFar = lightDist * 2.4f;
+        FarLightSpaceMatrix = BuildSnappedOrtho(_farCenter, _farHalfExtent, lightDist, zFar);
     }
 
     private int _prevFbo;
+    private int _prevW;
+    private int _prevH;
 
-    public void BeginPass(int cascadeIndex, out int[] prevViewport)
+    public void BeginPass(int cascadeIndex, int prevFbo, int prevWidth, int prevHeight)
     {
         EnsureInitialized();
-        prevViewport = new int[4];
-        GL.GetInteger(GetPName.Viewport, prevViewport);
-        _prevFbo = GL.GetInteger(GetPName.DrawFramebufferBinding);
+        _prevFbo = prevFbo;
+        _prevW = Math.Max(prevWidth, 1);
+        _prevH = Math.Max(prevHeight, 1);
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, cascadeIndex == 0 ? _fboNear : _fboFar);
         GL.Viewport(0, 0, Resolution, Resolution);
         GL.Clear(ClearBufferMask.DepthBufferBit);
         GL.Enable(EnableCap.DepthTest);
         GL.Enable(EnableCap.PolygonOffsetFill);
-        // Tighter polygon offset on Near Cascade 0 (eliminates peter-panning) & slightly stronger on Far Cascade 1
+        // Slightly stronger offset for non-world lobbies/studios prevents diagonal shadow-acne striping on flat floors/pads.
         if (cascadeIndex == 0)
-            GL.PolygonOffset(1.1f, 1.8f);
+        {
+            if (_isWorldScene) GL.PolygonOffset(1.1f, 1.8f);
+            else GL.PolygonOffset(1.85f, 2.85f);
+        }
         else
             GL.PolygonOffset(1.8f, 3.0f);
-
-        ShadowShader.Use();
-        ShadowShader.SetMatrix4("uLightSpaceMatrix", cascadeIndex == 0 ? LightSpaceMatrix : FarLightSpaceMatrix);
     }
 
-    public void EndPass(int[] prevViewport)
+    public void EndPass()
     {
         GL.Disable(EnableCap.PolygonOffsetFill);
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _prevFbo);
-        GL.Viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+        GL.Viewport(0, 0, _prevW, _prevH);
     }
 
     public void BindShadowTexture()

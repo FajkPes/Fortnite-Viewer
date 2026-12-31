@@ -184,12 +184,20 @@ public partial class AssetVideoPreview : UserControl
 
     private void OnEndReached(object? sender, EventArgs e)
     {
-        TaskService.Run(() =>
+        TaskService.Run(async () =>
         {
-            if (_mediaPlayer is null) return;
-
-            _mediaPlayer.Position = 0;
-            _mediaPlayer.Play();
+            await _lifecycleLock.WaitAsync();
+            try
+            {
+                if (_mediaPlayer is null) return;
+                _mediaPlayer.Position = 0;
+                _mediaPlayer.Play();
+            }
+            catch { }
+            finally
+            {
+                _lifecycleLock.Release();
+            }
         });
     }
 

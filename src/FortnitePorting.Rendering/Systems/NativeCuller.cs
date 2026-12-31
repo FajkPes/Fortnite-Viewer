@@ -9,10 +9,14 @@ internal static unsafe class NativeCuller
     public const byte FlagSkipFrustum   = 1 << 2;
     public const byte FlagSolidOccluder = 1 << 3;
     public const byte FlagSkipShadow    = 1 << 4;
+    public const byte FlagStructural    = 1 << 5;
+    public const byte FlagHlodSmall     = 1 << 6;
+    public const byte FlagImpostorTree  = 1 << 7;
 
-    public const byte BFlagCanBatch    = 1 << 0;
-    public const byte BFlagIsMirrored  = 1 << 1;
-    public const byte BFlagHasMultiLod = 1 << 2;
+    public const byte BFlagCanBatch      = 1 << 0;
+    public const byte BFlagIsMirrored    = 1 << 1;
+    public const byte BFlagHasMultiLod   = 1 << 2;
+    public const byte BFlagDenseFoliage  = 1 << 3;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct CullSceneParams
@@ -25,8 +29,21 @@ internal static unsafe class NativeCuller
         public float ProjScaleY;
         public int CullEnabled;
         public int SmallCullEnabled;
+        public float SmallCullDist;
+        public float SmallCullMaxRadius;
         public int ShowGroundFoliage;
         public int UseSoftwareOcclusion;
+        public int CullAggressiveness;
+        public int OnlyHlods;
+        public int TerrainOccCount;
+        public int HlodCullEnabled;
+        public float HlodCullDist;
+        public float HlodCullMaxRadius;
+        public float ImpostorTreeCullDist;
+        public int ImpostorSmallCullEnabled;
+        public float ImpostorSmallCullDist;
+        public float ImpostorSmallCullMinPx;
+        public ulong TerrainOccPtr;
         public fixed float FrustumPlanes[24];
         public fixed float Vp[16];
     }
@@ -40,6 +57,9 @@ internal static unsafe class NativeCuller
         public float MaxDist;
         public float MinRadius;
         public int IsWorld;
+        public int UseFrustum;
+        public int OnlyHlods;
+        public fixed float FrustumPlanes[24];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -51,6 +71,7 @@ internal static unsafe class NativeCuller
         public float MidThSq;
         public float FarThSq;
         public int LodMode;
+        public int SmartFoliageOverdraw;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -61,6 +82,28 @@ internal static unsafe class NativeCuller
         public int Count;
         public int IsMirrored;
         public int LodTier;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CullFoliageChunksParams
+    {
+        public float CamX;
+        public float CamY;
+        public float CamZ;
+        public float MaxDist;
+        public float DensityFrac;
+        public float LodDist;
+        public int CullEnabled;
+        public fixed float FrustumPlanes[24];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct NativeFoliageChunkDraw
+    {
+        public int BaseInstance;
+        public int DrawCount;
+        public int LodTier;
+        public float DistSq;
     }
 
     private const string DllName = "fortnite_viewer_native";
@@ -76,10 +119,17 @@ internal static unsafe class NativeCuller
         float* cz,
         float* radii,
         byte* flags,
+        int* cellIds,
+        byte* hlodLevels,
+        byte* cellActiveTiers,
+        int cellCount,
         CullSceneParams* parms,
         int* outVisible,
         int* outOccluderCount,
         int* outOccludedCount);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void fv_last_occlusion_stats(int* outSwOccluded, int* outSmallCulled);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern int fv_cull_shadows(
@@ -89,6 +139,10 @@ internal static unsafe class NativeCuller
         float* cz,
         float* radii,
         byte* flags,
+        int* cellIds,
+        byte* hlodLevels,
+        byte* cellActiveTiers,
+        int cellCount,
         CullShadowParams* parms,
         int* outVisible);
 
@@ -110,6 +164,19 @@ internal static unsafe class NativeCuller
         int* outNonInstanced,
         int* outMatrixCount,
         int* outNonInstancedCount);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int fv_cull_foliage_chunks(
+        int chunkCount,
+        float* cx,
+        float* cy,
+        float* cz,
+        float* radii,
+        int* baseInstances,
+        int* instanceCounts,
+        CullFoliageChunksParams* parms,
+        NativeFoliageChunkDraw* outDraws,
+        int maxOutDraws);
 
     public static bool IsAvailable { get; }
     public static string EngineDescription { get; }
@@ -141,6 +208,10 @@ internal static unsafe class NativeCuller
         float[] cz,
         float[] radii,
         byte[] flags,
+        int[] cellIds,
+        byte[] hlodLevels,
+        byte[] cellActiveTiers,
+        int cellCount,
         ref CullSceneParams parms,
         int[] outVisible,
         out int occluderCount,
@@ -148,15 +219,27 @@ internal static unsafe class NativeCuller
     {
         int occ = 0, culled = 0;
         fixed (float* pCx = cx, pCy = cy, pCz = cz, pR = radii)
-        fixed (byte* pF = flags)
+        fixed (byte* pF = flags, pHlod = hlodLevels, pTiers = cellActiveTiers)
+        fixed (int* pCells = cellIds, pOut = outVisible)
         fixed (CullSceneParams* pParms = &parms)
-        fixed (int* pOut = outVisible)
         {
-            var vis = fv_cull_scene(count, pCx, pCy, pCz, pR, pF, pParms, pOut, &occ, &culled);
+            var vis = fv_cull_scene(count, pCx, pCy, pCz, pR, pF, pCells, pHlod, pTiers, cellCount, pParms, pOut, &occ, &culled);
             occluderCount = occ;
             occludedCount = culled;
             return vis;
         }
+    }
+
+    public static void GetLastOcclusionStats(out int swOccluded, out int smallCulled)
+    {
+        int sw = 0, sm = 0;
+        if (IsAvailable)
+        {
+            try { fv_last_occlusion_stats(&sw, &sm); }
+            catch (EntryPointNotFoundException) { }
+        }
+        swOccluded = sw;
+        smallCulled = sm;
     }
 
     public static int CullShadows(
@@ -166,15 +249,19 @@ internal static unsafe class NativeCuller
         float[] cz,
         float[] radii,
         byte[] flags,
+        int[] cellIds,
+        byte[] hlodLevels,
+        byte[] cellActiveTiers,
+        int cellCount,
         ref CullShadowParams parms,
         int[] outVisible)
     {
         fixed (float* pCx = cx, pCy = cy, pCz = cz, pR = radii)
-        fixed (byte* pF = flags)
+        fixed (byte* pF = flags, pHlod = hlodLevels, pTiers = cellActiveTiers)
+        fixed (int* pCells = cellIds, pOut = outVisible)
         fixed (CullShadowParams* pParms = &parms)
-        fixed (int* pOut = outVisible)
         {
-            return fv_cull_shadows(count, pCx, pCy, pCz, pR, pF, pParms, pOut);
+            return fv_cull_shadows(count, pCx, pCy, pCz, pR, pF, pCells, pHlod, pTiers, cellCount, pParms, pOut);
         }
     }
 
@@ -209,6 +296,27 @@ internal static unsafe class NativeCuller
             matrixCount = mCount;
             nonInstancedCount = niCount;
             return bCount;
+        }
+    }
+
+    public static int CullFoliageChunks(
+        int chunkCount,
+        float[] cx,
+        float[] cy,
+        float[] cz,
+        float[] radii,
+        int[] baseInstances,
+        int[] instanceCounts,
+        ref CullFoliageChunksParams parms,
+        NativeFoliageChunkDraw[] outDraws)
+    {
+        if (!IsAvailable || chunkCount <= 0) return 0;
+        fixed (float* pCx = cx, pCy = cy, pCz = cz, pR = radii)
+        fixed (int* pBase = baseInstances, pCnt = instanceCounts)
+        fixed (CullFoliageChunksParams* pParms = &parms)
+        fixed (NativeFoliageChunkDraw* pOut = outDraws)
+        {
+            return fv_cull_foliage_chunks(chunkCount, pCx, pCy, pCz, pR, pBase, pCnt, pParms, pOut, outDraws.Length);
         }
     }
 }

@@ -31,11 +31,12 @@ public class DependencyService : IService
 
     private void EnsureResource(string path, FileInfo targetFile)
     {
-        var assetStream = AssetLoader.Open(new Uri($"avares://FortnitePorting/{path}"));
+        using var assetStream = AssetLoader.Open(new Uri($"avares://FortnitePorting/{path}"));
         if (targetFile is { Exists: true, Length: > 0 } && targetFile.GetHash() == assetStream.GetHash()) return;
 
         targetFile.Directory?.Create();
-        targetFile.Delete();
+        if (targetFile.Exists) targetFile.Delete();
+        if (assetStream.CanSeek) assetStream.Position = 0;
         File.WriteAllBytes(targetFile.FullName, assetStream.ReadToEnd());
     }
 
@@ -47,46 +48,59 @@ public class DependencyService : IService
         var file = Api.DownloadFile("https://github.com/vgmstream/vgmstream/releases/latest/download/vgmstream-win.zip", VgmStreamFolder);
         if (file is null || !file.Exists || file.Length == 0) return;
         
-        var zip = ZipFile.Open(file.FullName, ZipArchiveMode.Read);
+        using var zip = ZipFile.Open(file.FullName, ZipArchiveMode.Read);
         foreach (var zipFile in zip.Entries)
         {
             using var zipStream = zipFile.Open();
-            using var fileStream = new FileStream(Path.Combine(VgmStreamFolder.FullName, zipFile.FullName), FileMode.OpenOrCreate, FileAccess.Write);
+            using var fileStream = new FileStream(Path.Combine(VgmStreamFolder.FullName, zipFile.FullName), FileMode.Create, FileAccess.Write);
             zipStream.CopyTo(fileStream);
         }
     }
 
     public void EnsureBlenderExtensions()
     {
-        var blenderFolder = new DirectoryInfo(Path.Combine(App.PluginsFolder.FullName, "Blender"));
-        if (blenderFolder.Exists)
-            blenderFolder.Delete(true);
-
-        var assets = AssetLoader.GetAssets(new Uri("avares://FortnitePorting/Blender"), null);
-        foreach (var asset in assets)
-        {
-            var assetStream = AssetLoader.Open(asset);
-            var targetFile = new FileInfo(Path.Combine(App.PluginsFolder.FullName, asset.AbsolutePath[1..]));
-            targetFile.Directory?.Create();
-            
-            File.WriteAllBytes(targetFile.FullName, assetStream.ReadToEnd());
-        }
+        EnsurePluginFolder("Blender", "avares://FortnitePorting/Blender");
     }
     
     public void EnsureUnrealPlugins()
     {
-        var unrealFolder = new DirectoryInfo(Path.Combine(App.PluginsFolder.FullName, "Unreal"));
-        if (unrealFolder.Exists)
-            unrealFolder.Delete(true);
+        EnsurePluginFolder("Unreal", "avares://FortnitePorting/Unreal");
+    }
 
-        var assets = AssetLoader.GetAssets(new Uri("avares://FortnitePorting/Unreal"), null);
+    private void EnsurePluginFolder(string folderName, string avaresUri)
+    {
+        var folder = new DirectoryInfo(Path.Combine(App.PluginsFolder.FullName, folderName));
+        var sentinelFile = new FileInfo(Path.Combine(folder.FullName, ".fp_version"));
+        var expectedVersion = Globals.VersionString;
+
+        if (folder.Exists && sentinelFile.Exists)
+        {
+            try
+            {
+                if (string.Equals(File.ReadAllText(sentinelFile.FullName).Trim(), expectedVersion, StringComparison.Ordinal))
+                    return;
+            }
+            catch { }
+        }
+
+        if (folder.Exists)
+            folder.Delete(true);
+
+        folder.Create();
+        var assets = AssetLoader.GetAssets(new Uri(avaresUri), null);
         foreach (var asset in assets)
         {
-            var assetStream = AssetLoader.Open(asset);
+            using var assetStream = AssetLoader.Open(asset);
             var targetFile = new FileInfo(Path.Combine(App.PluginsFolder.FullName, asset.AbsolutePath[1..]));
             targetFile.Directory?.Create();
-            
+
             File.WriteAllBytes(targetFile.FullName, assetStream.ReadToEnd());
         }
+
+        try
+        {
+            File.WriteAllText(sentinelFile.FullName, expectedVersion);
+        }
+        catch { }
     }
 }

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <Version>4.0.0-dev</Version>
+        <Version>4.3.4</Version>
+        <AssemblyVersion>4.3.4.0</AssemblyVersion>
+        <FileVersion>4.3.4.0</FileVersion>
         <OutputType>WinExe</OutputType>
         <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
         <ApplicationManifest>Application/app.manifest</ApplicationManifest>

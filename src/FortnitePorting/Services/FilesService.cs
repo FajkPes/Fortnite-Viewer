@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using DynamicData;
 using FortnitePorting.Framework;
@@ -37,13 +38,24 @@ public partial class FilesService : ObservableObject, IService, IResettable
     public void Reset()
     {
         _loadCts?.Cancel();
-        _isInitialized = false;
-        RootFileNode.Clear();
-        FlatViewAssetCache.Dispose();
-        FlatViewAssetCache = new SourceCache<FlatItem, string>(item => item.Path);
-        LoadedFiles = 0;
-        TotalFiles = int.MaxValue;
-        IsLoading = true;
+        _initLock.Wait();
+        try
+        {
+            _isInitialized = false;
+            RootFileNode.Clear();
+            FlatViewAssetCache.Dispose();
+            FlatViewAssetCache = new SourceCache<FlatItem, string>(item => item.Path);
+            Dispatcher.UIThread.Post(() =>
+            {
+                LoadedFiles = 0;
+                TotalFiles = int.MaxValue;
+                IsLoading = true;
+            });
+        }
+        finally
+        {
+            _initLock.Release();
+        }
     }
 
     public async Task Initialize()
@@ -92,7 +104,7 @@ public partial class FilesService : ObservableObject, IService, IResettable
     private bool BuildFileList(CancellationToken ct)
     {
         var totalFiles = UEParse.Provider.Files.Count;
-        TaskService.RunDispatcher(() => TotalFiles = totalFiles);
+        Dispatcher.UIThread.Post(() => TotalFiles = totalFiles);
 
         var flatItems = new List<FlatItem>(totalFiles);
         var processed = 0;
@@ -114,19 +126,25 @@ public partial class FilesService : ObservableObject, IService, IResettable
 
                 flatItems.Add(new FlatItem(path, sourceVfsName));
 
-                var parts = path.Split("/", StringSplitOptions.RemoveEmptyEntries);
-
                 var parentNode = RootFileNode;
                 RootFileNode.AddVfsName(sourceVfsName);
-                for (var i = 0; i < parts.Length; i++)
+
+                var span = path.AsSpan();
+                var pos = 0;
+                var len = span.Length;
+                while (pos < len)
                 {
-                    var part = parts[i];
+                    while (pos < len && span[pos] == '/') pos++;
+                    if (pos >= len) break;
+
+                    var nextSlash = span.Slice(pos).IndexOf('/');
+                    var segEnd = nextSlash < 0 ? len : pos + nextSlash;
+                    var isFile = segEnd >= len;
+                    var part = path.Substring(pos, segEnd - pos);
+
                     if (!parentNode.TryGetChild(part, out var childNode))
                     {
-                        var isFile = i == parts.Length - 1;
-                        var nodePath = isFile
-                            ? path
-                            : string.Concat(path.AsSpan(0, path.IndexOf(part, StringComparison.Ordinal)), part);
+                        var nodePath = isFile ? path : path.Substring(0, segEnd);
                         childNode = new FileNode(part, nodePath, isFile ? ENodeType.File : ENodeType.Folder, sourceVfsName);
                         parentNode.AddChild(part, childNode);
                     }
@@ -136,6 +154,7 @@ public partial class FilesService : ObservableObject, IService, IResettable
                     }
 
                     parentNode = childNode;
+                    pos = segEnd + 1;
                 }
             }
 
@@ -143,7 +162,7 @@ public partial class FilesService : ObservableObject, IService, IResettable
             {
                 lastReported = processed;
                 var report = processed;
-                TaskService.RunDispatcher(() => LoadedFiles = report);
+                Dispatcher.UIThread.Post(() => LoadedFiles = report);
             }
         }
 

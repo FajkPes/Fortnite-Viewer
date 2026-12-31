@@ -42,7 +42,9 @@ public partial class AppWindowModel(
 
     [ObservableProperty] private int _chatNotifications;
     [ObservableProperty] private SetupView? _setupViewContent;
+    [ObservableProperty] private LaunchPickerView? _launchPickerViewContent;
     [ObservableProperty] private SettingsView? _settingsViewContent;
+    [ObservableProperty] private bool _isLaunchPickerOpen;
     [ObservableProperty] private bool _isSettingsOpen;
     [ObservableProperty] private RepositoryVersion? _updateVersion;
     [ObservableProperty] private BroadcastResponse[] _broadcasts = [];
@@ -104,13 +106,10 @@ public partial class AppWindowModel(
             unloaded.Add("Assets");
         }
 
-        if (WindowManager.FindOpen<ModelPreviewWindow>() is { } openViewer)
+        if (WindowManager.FindOpen<ModelPreviewWindow>() is null)
         {
-            openViewer.WindowModel.UnloadSceneAndFreeRam();
-            unloaded.Add("3D Viewer");
-        }
-        else
-        {
+            FortnitePorting.Exporting.Context.ExportContext.ClearViewerBlueprintCaches();
+            FortnitePorting.Exporting.Context.ExportContext.ClearViewerStaticMeshBatchCache();
             StaticMeshGeometryCache.Clear();
             TextureCache.Clear();
             MaterialCache.Clear();
@@ -139,6 +138,28 @@ public partial class AppWindowModel(
     }
 
     [RelayCommand]
+    public void OpenLaunchPicker(bool isInitialStartup = false)
+    {
+        TaskService.RunDispatcher(() =>
+        {
+            LaunchPickerViewContent ??= new LaunchPickerView();
+            LaunchPickerViewContent.PickerViewModel.Refresh(isInitialStartup);
+            IsLaunchPickerOpen = true;
+        });
+    }
+
+    [RelayCommand]
+    public void SwitchInstallation()
+    {
+        OpenLaunchPicker(isInitialStartup: false);
+    }
+
+    public void CloseLaunchPicker()
+    {
+        TaskService.RunDispatcher(() => IsLaunchPickerOpen = false);
+    }
+
+    [RelayCommand]
     public void OpenSettings()
     {
         TaskService.RunDispatcher(() =>
@@ -151,6 +172,11 @@ public partial class AppWindowModel(
     [RelayCommand]
     public void CloseSettings()
     {
-        TaskService.RunDispatcher(() => IsSettingsOpen = false);
+        TaskService.RunDispatcher(() =>
+        {
+            IsSettingsOpen = false;
+            if (IsLaunchPickerOpen)
+                LaunchPickerViewContent?.PickerViewModel.Refresh(LaunchPickerViewContent.PickerViewModel.CanCancel == false);
+        });
     }
 }

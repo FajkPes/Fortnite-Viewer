@@ -17,13 +17,14 @@ public static class ImageExtensions
     {
         public WriteableBitmap ToWriteableBitmap(bool ignoreAlpha = false)
         {
-            return texture.ToSkBitmap().ToWriteableBitmap(ignoreAlpha);
+            using var skBitmap = texture.ToSkBitmap();
+            return skBitmap.ToWriteableBitmap(ignoreAlpha);
         }
     }
 
     extension(SKBitmap bitmap)
     {
-        public WriteableBitmap ToWriteableBitmap(bool ignoreAlpha = false)
+        public WriteableBitmap ToWriteableBitmap(bool ignoreAlpha = false, double dpi = 96.0)
         {
             using var skiaPixmap = bitmap.PeekPixels();
             using var skiaImage = SKImage.FromPixels(skiaPixmap);
@@ -35,17 +36,16 @@ public static class ImageExtensions
                 SKColorType.Rgb565 => PixelFormat.Rgb565,
                 SKColorType.RgbaF32 => PixelFormat.Rgb32,
                 SKColorType.Gray8 => PixelFormats.Gray8,
+                _ => PixelFormat.Bgra8888
             };
             
-            var writeableBitmap = new WriteableBitmap(new PixelSize(bitmap.Width, bitmap.Height), new Vector(96, 96), bitmapColorType, ignoreAlpha ? AlphaFormat.Opaque : AlphaFormat.Unpremul);
-            var frameBuffer = writeableBitmap.Lock();
-
+            var writeableBitmap = new WriteableBitmap(new PixelSize(bitmap.Width, bitmap.Height), new Vector(dpi, dpi), bitmapColorType, ignoreAlpha ? AlphaFormat.Opaque : AlphaFormat.Unpremul);
+            using (var frameBuffer = writeableBitmap.Lock())
             using (var pixmap = new SKPixmap(new SKImageInfo(bitmap.Width, bitmap.Height, bitmap.ColorType, ignoreAlpha ? SKAlphaType.Opaque : SKAlphaType.Unpremul), frameBuffer.Address, frameBuffer.RowBytes))
             {
                 skiaImage.ReadPixels(pixmap, 0, 0);
             }
             
-            frameBuffer.Dispose();
             return writeableBitmap;
 
         }
@@ -96,6 +96,8 @@ public static class ImageExtensions
 
     public static void ClearCachedBitmaps()
     {
+        foreach (var bmp in CachedBitmaps.Values)
+            bmp.Dispose();
         CachedBitmaps.Clear();
     }
 
@@ -107,9 +109,13 @@ public static class ImageExtensions
         }
 
         var uri = new Uri(path);
-        var stream = AssetLoader.Open(uri);
+        using var stream = AssetLoader.Open(uri);
         var bitmap = new Bitmap(stream);
-        CachedBitmaps[path] = bitmap;
+        if (!CachedBitmaps.TryAdd(path, bitmap))
+        {
+            bitmap.Dispose();
+            return CachedBitmaps[path];
+        }
         return bitmap;
 
     }

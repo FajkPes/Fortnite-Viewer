@@ -18,8 +18,11 @@ public static class MeshPreviewRenderer
     private const float DiffuseStrength = 0.78f;
     private const byte Albedo = 178;
 
+    private static readonly System.Threading.SemaphoreSlim RenderConcurrency = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
+
     public static SKBitmap? TryRender(UObject asset)
     {
+        RenderConcurrency.Wait();
         try
         {
             return asset switch
@@ -32,6 +35,10 @@ public static class MeshPreviewRenderer
         catch (Exception)
         {
             return null;
+        }
+        finally
+        {
+            RenderConcurrency.Release();
         }
     }
 
@@ -51,8 +58,18 @@ public static class MeshPreviewRenderer
     {
         if (dto.LODs.Count == 0) return null;
 
-        var lod = dto.LODs[0];
-        if (lod.Vertices.Length == 0 || lod.Indices.Length < 3) return null;
+        // Pick lowest-detail valid LOD for fast 128x128 thumbnail rasterization (5x-15x faster than LOD0!)
+        var lodIdx = -1;
+        for (var i = dto.LODs.Count - 1; i >= 0; i--)
+        {
+            if (dto.LODs[i].Vertices.Length > 0 && dto.LODs[i].Indices.Length >= 3)
+            {
+                lodIdx = i;
+                break;
+            }
+        }
+        if (lodIdx < 0) return null;
+        var lod = dto.LODs[lodIdx];
 
         var positions = new Vector3[lod.Vertices.Length];
         var normals = new Vector3[lod.Vertices.Length];

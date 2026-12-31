@@ -19,6 +19,9 @@ public class CameraComponent : SpatialComponent
     public float AspectRatio = 16.0f / 9.0f;
     public float NearPlane = 0.1f;
     public float FarPlane = 150000.0f;
+    public bool UseOrthographic;
+    public float OrthoHalfHeight = 1200f;
+    public Vector3? OrthoUpOverride;
     
     public float Speed = 5f;
     public float Sensitivity = 0.5f;
@@ -80,16 +83,30 @@ public class CameraComponent : SpatialComponent
 
     public Matrix4 ViewMatrix()
     {
-        return Matrix4.LookAt(WorldPosition, WorldPosition + Forward, Up);
+        var up = (UseOrthographic && OrthoUpOverride.HasValue) ? OrthoUpOverride.Value : Up;
+        return Matrix4.LookAt(WorldPosition, WorldPosition + Forward, up);
     }
 
-    public float EffectiveNear => Scene.CurrentRenderSettings.IsWorldScene ? MathF.Max(NearPlane, 0.8f) : NearPlane;
-    public float EffectiveFar => Scene.CurrentRenderSettings.IsWorldScene ? 12000f : FarPlane;
+    public float EffectiveNear => UseOrthographic
+        ? 1.0f
+        : Math.Clamp(Scene.CurrentRenderSettings.CameraNearClip, 0.01f, 5.0f);
+    public float EffectiveFar => UseOrthographic
+        ? 16000f
+        : (Scene.CurrentRenderSettings.IsWorldScene
+            ? Math.Clamp(Scene.CurrentRenderSettings.CameraFarClip, 500f, 100000f)
+            : MathF.Max(FarPlane, Scene.CurrentRenderSettings.CameraFarClip));
 
     public Matrix4 ProjectionMatrix()
     {
+        if (UseOrthographic)
+        {
+            var halfH = MathF.Max(OrthoHalfHeight, 50f);
+            var halfW = halfH * MathF.Max(AspectRatio, 0.25f);
+            return Matrix4.CreateOrthographic(halfW * 2f, halfH * 2f, EffectiveNear, EffectiveFar);
+        }
+        var activeFov = Math.Clamp(Scene.CurrentRenderSettings.CameraFov, 10f, 120f);
         return Matrix4.CreatePerspectiveFieldOfView(
-            MathHelper.DegreesToRadians(FieldOfView),
+            MathHelper.DegreesToRadians(activeFov),
             AspectRatio,
             EffectiveNear,
             EffectiveFar);
@@ -97,16 +114,19 @@ public class CameraComponent : SpatialComponent
     
     public void FrameBounds(Vector3 center, float radius)
     {
+        UseOrthographic = false;
+        OrthoUpOverride = null;
         radius = MathF.Max(radius, 0.5f);
 
-        var fovRadians = MathHelper.DegreesToRadians(FieldOfView);
+        var activeFov = Math.Clamp(Scene.CurrentRenderSettings.CameraFov, 10f, 120f);
+        var fovRadians = MathHelper.DegreesToRadians(activeFov);
         var distance = radius / MathF.Tan(fovRadians / 2f) * 1.35f;
 
         // Keep overview distance reasonable for huge maps so objects remain clearly visible
         var clampedDistance = MathF.Min(distance, 900f);
 
-        // Adapt clip planes to scene scale so neither close-ups nor 100km maps clip or Z-fight
-        NearPlane = Math.Clamp(clampedDistance * 0.0015f, 0.05f, 2.0f);
+        // Keep user's configured near clip (default 0.08m with Depth32f -> zero doorway/character clipping!)
+        NearPlane = Math.Clamp(Scene.CurrentRenderSettings.CameraNearClip, 0.01f, 5.0f);
         FarPlane = MathF.Max(150000f, distance * 25f);
 
         var direction = Vector3.Normalize(new Vector3(-0.85f, -0.5f, -0.85f));

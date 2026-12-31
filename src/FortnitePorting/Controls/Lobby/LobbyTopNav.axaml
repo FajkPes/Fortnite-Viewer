@@ -1,0 +1,86 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:windowModels="clr-namespace:FortnitePorting.WindowModels"
+             xmlns:avalonia="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+             x:Class="FortnitePorting.Controls.Lobby.LobbyTopNav"
+             x:DataType="windowModels:ModelPreviewWindowModel">
+
+  <UserControl.Styles>
+    <StyleInclude Source="avares://FortnitePorting/Controls/Lobby/LobbyTheme.axaml"/>
+  </UserControl.Styles>
+
+  <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+    <Viewbox Grid.Column="0" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+      <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <Button Classes="fnNav" Padding="7,5" ToolTip.Tip="Search Cosmetics (works from any tab)"
+                Command="{Binding OpenLockerPickerCommand}" CommandParameter="Outfit">
+          <avalonia:MaterialIcon Kind="Magnify" Width="17" Height="17"/>
+        </Button>
+        <Button Classes="fnNav" Padding="7,5" ToolTip.Tip="Saved Loadouts"
+                Command="{Binding ToggleLoadoutsDrawerCommand}">
+          <avalonia:MaterialIcon Kind="HeartOutline" Width="17" Height="17"/>
+        </Button>
+        <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="PLAY"
+                Classes.fnNavActive="{Binding IsPlayTab}" Classes.fnNav="{Binding !IsPlayTab}">
+          <TextBlock Text="PLAY"/>
+        </Button>
+        <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="SEASON"
+                Classes.fnNavActive="{Binding IsSeasonTab}" Classes.fnNav="{Binding !IsSeasonTab}">
+          <TextBlock Text="SEASON"/>
+        </Button>
+        <Button Classes="fnNav" ToolTip.Tip="Winterfest 44.10" Command="{Binding SetLobbyTabCommand}" CommandParameter="SEASON" Padding="4,1">
+          <avalonia:MaterialIcon Kind="Snowflake" Width="28" Height="28" Foreground="#D6F6FF"/>
+        </Button>
+        <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="SHOP"
+                Classes.fnNavActive="{Binding IsShopTab}" Classes.fnNav="{Binding !IsShopTab}">
+          <TextBlock Text="SHOP"/>
+        </Button>
+        <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="LOCKER"
+                Classes.fnNavActive="{Binding IsLockerTab}" Classes.fnNav="{Binding !IsLockerTab}">
+          <TextBlock Text="LOCKER"/>
+        </Button>
+        <Grid VerticalAlignment="Center">
+          <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="PASSES"
+                  Classes.fnNavActive="{Binding IsPassesTab}" Classes.fnNav="{Binding !IsPassesTab}">
+            <TextBlock Text="PASSES"/>
+          </Button>
+          <Ellipse Width="6" Height="6" Fill="#FFE600" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,-1,0" IsHitTestVisible="False"/>
+        </Grid>
+        <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="CREW"
+                Classes.fnNavActive="{Binding IsCrewTab}" Classes.fnNav="{Binding !IsCrewTab}">
+          <TextBlock Text="CREW"/>
+        </Button>
+        <Button Command="{Binding SetLobbyTabCommand}" CommandParameter="QUESTS"
+                Classes.fnNavActive="{Binding IsQuestsTab}" Classes.fnNav="{Binding !IsQuestsTab}">
+          <TextBlock Text="QUESTS"/>
+        </Button>
+        <avalonia:MaterialIcon Kind="Trophy" Width="15" Height="15" Foreground="#EBF6FF" VerticalAlignment="Center" Margin="8,0,2,0" Opacity="0.9"/>
+        <avalonia:MaterialIcon Kind="Shield" Width="14" Height="14" Foreground="#EBF6FF" VerticalAlignment="Center" Margin="2,0,4,0" Opacity="0.9"/>
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="4,0,0,0">
+          <Image Source="{Binding VbucksIconBitmap}" Width="17" Height="17" Stretch="Uniform"
+                 IsVisible="{Binding VbucksIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+          <TextBlock Text="800" FontSize="13" FontFamily="{StaticResource SFDisplayBlack}" Foreground="White" VerticalAlignment="Center"/>
+        </StackPanel>
+      </StackPanel>
+    </Viewbox>
+
+    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+      <Border Background="#CC061C3B" CornerRadius="6" Padding="10,5"
+              IsVisible="{Binding LobbyStatusToast, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+        <TextBlock Text="{Binding LobbyStatusToast}" FontSize="11" FontFamily="{StaticResource SFTextSemiBold}" Foreground="#E8F6FF" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
+      </Border>
+      <Button Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" ToolTip.Tip="Change Outfit"
+              Command="{Binding OpenLockerPickerCommand}" CommandParameter="Outfit">
+        <Grid Width="34" Height="34">
+          <Border CornerRadius="17" ClipToBounds="True" Background="#AA1B3A6B" BorderBrush="#CCFFFFFF" BorderThickness="1.5">
+            <Image Source="{Binding OutfitIconBitmap}" Stretch="UniformToFill"
+                   IsVisible="{Binding OutfitIconBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+          </Border>
+          <Border Width="12" Height="12" CornerRadius="6" Background="#FFE600" HorizontalAlignment="Right" VerticalAlignment="Top">
+            <TextBlock Text="!" FontSize="8.5" FontFamily="{StaticResource SFDisplayBlack}" Foreground="#081629" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+        </Grid>
+      </Button>
+    </StackPanel>
+  </Grid>
+</UserControl>

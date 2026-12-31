@@ -22,12 +22,28 @@ public record ExportMesh : ExportObject
     public bool IsEmpty;
 
     [JsonIgnore] public UObject? SourceMesh;
+    [JsonIgnore] public int HlodLevel;
+    [JsonIgnore] public global::CUE4Parse.UE4.Objects.Core.Misc.FGuid SourceCellGuid;
+    [JsonIgnore] public FBox HlodBounds;
+    [JsonIgnore] public float MinVisibleDistance;
+    [JsonIgnore] public int HlodGridX;
+    [JsonIgnore] public int HlodGridZ;
+    [JsonIgnore] public float HlodGridSizeMeters;
+    [JsonIgnore] public byte HlodGridLayer;
+    [JsonIgnore] public bool HasExplicitHlodGrid;
+    [JsonIgnore] public bool IsImpostorOnlyProxy;
+    [JsonIgnore] public bool NeverDistanceCull;
+    [JsonIgnore] public bool SkipParentTextureData;
+    [JsonIgnore] public bool CustomPrimitiveColorIsInstance;
+    [JsonIgnore] public bool HasInstanceMeshOrMaterialOverride;
+    [JsonIgnore] public FLinearColor? CustomPrimitiveColor;
+    [JsonIgnore] public FLinearColor? CustomPrimitiveColor2;
 
     public readonly List<ExportMaterial> Materials = [];
     public readonly List<ExportMaterial> OverrideMaterials = [];
     public readonly List<ExportTextureData> TextureData = [];
     public readonly List<ExportMesh> Children = [];
-    public readonly List<ExportTransform> Instances = [];
+    public List<ExportTransform> Instances = [];
     public FColor[] OverrideVertexColors = [];
     public ExportLightCollection Lights = new();
 
@@ -50,6 +66,7 @@ public record ExportMesh : ExportObject
 public record ExportPart : ExportMesh
 {
     [JsonIgnore] public EFortCustomGender GenderPermitted;
+    [JsonIgnore] public EFortCustomBodyType BodyTypesPermitted = EFortCustomBodyType.Medium;
     
     public EFortCustomPartType Type;
     public BaseMeta Meta = new();

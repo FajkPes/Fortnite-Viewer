@@ -10,7 +10,9 @@ public unsafe class Buffer<T>(BufferTarget _bufferTarget) : HandleContainer
 
     public override void Delete()
     {
+        if (_handle == 0) return;
         GL.DeleteBuffer(_handle);
+        _handle = 0;
     }
 
     public void Fill(T[] data, BufferUsage usage = BufferUsage.StaticDraw)

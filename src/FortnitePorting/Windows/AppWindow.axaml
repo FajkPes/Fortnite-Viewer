@@ -28,6 +28,7 @@
                 <MultiBinding Converter="{x:Static BoolConverters.And}">
                     <Binding Path="Settings.Installation.FinishedSetup" />
                     <Binding Path="IsSettingsOpen" Converter="{x:Static BoolConverters.Not}" />
+                    <Binding Path="IsLaunchPickerOpen" Converter="{x:Static BoolConverters.Not}" />
                 </MultiBinding>
             </Grid.IsVisible>
             <Grid.ColumnDefinitions>
@@ -53,8 +54,14 @@
                                 
                                 <sidebar:SidebarItemText Grid.Column="0" Text="Library" />
                                 
-                                <loading:ButtonPulseLoading Grid.Column="2" Width="64" Margin="{ext:Space -2, 0}" Opacity="0.5"
-                                                            IsVisible="{Binding !UEParse.FinishedLoading}"/>
+                                <loading:ButtonPulseLoading Grid.Column="2" Width="64" Margin="{ext:Space -2, 0}" Opacity="0.5">
+                                    <loading:ButtonPulseLoading.IsVisible>
+                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                            <Binding Path="!UEParse.FinishedLoading" />
+                                            <Binding Path="!UEParse.IsOfflineMode" />
+                                        </MultiBinding>
+                                    </loading:ButtonPulseLoading.IsVisible>
+                                </loading:ButtonPulseLoading>
                             </Grid>
                         </sidebar:SidebarItemContent>
                         <sidebar:SidebarItemButton Text="Assets" Icon="File" Tag="{x:Type views:AssetsView}"
@@ -62,7 +69,11 @@
                         <sidebar:SidebarItemButton Text="Files" Icon="Folder" Tag="{x:Type views:FilesView}"
                                                    IsEnabled="{Binding UEParse.FinishedLoading}" />
                         <sidebar:SidebarItemButton Text="Maps" Icon="Map" Tag="{x:Type views:MapView}"
-                                                   IsEnabled="{Binding UEParse.FinishedLoading}" />
+                                                   IsEnabled="True" />
+                        <sidebar:SidebarItemButton Text="Lobbies" Icon="HomeCityOutline" Tag="{x:Type views:LobbiesView}"
+                                                   IsEnabled="True" />
+                        <sidebar:SidebarItemButton Text="Game" Icon="GamepadVariantOutline" Tag="{x:Type views:GameView}"
+                                                   IsEnabled="True" />
                         <sidebar:SidebarItemButton Text="Music" Icon="Music" Tag="{x:Type views:MusicView}"
                                                    IsEnabled="{Binding UEParse.FinishedLoading}" />
 
@@ -91,18 +102,26 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="{ext:Space 2}" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
                             <Button Grid.Row="0" Margin="{ext:Space 0, 0, 0, 1}"
                                     HorizontalAlignment="Stretch"
+                                    IsEnabled="{Binding !UEParse.IsLoading}"
+                                    Command="{Binding SwitchInstallationCommand}"
+                                    ToolTip.Tip="Switch Fortnite installation profile or game folder"
+                                    Content="{controls:IconText 'Switch Game', SwapHorizontal}" />
+
+                            <Button Grid.Row="1" Margin="{ext:Space 0, 0, 0, 1}"
+                                    HorizontalAlignment="Stretch"
                                     IsVisible="{Binding UEParse.FinishedLoading}"
                                     Command="{Binding UnloadOtherTabsCommand}"
                                     ToolTip.Tip="Unload all inactive tabs (Files, Maps, Assets) and compact RAM"
                                     Content="{controls:IconText 'Free Unused RAM', Broom}" />
 
-                            <controls:ContentCard Grid.Row="1" Margin="{ext:Space 0, 0, 0, 2}"
+                            <controls:ContentCard Grid.Row="2" Margin="{ext:Space 0, 0, 0, 2}"
                                                   IsVisible="{Binding UpdateVersion, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <Grid ColumnDefinitions="* 8 Auto" Margin="{ext:Space 2, 1}">
                                     <StackPanel Grid.Column="0" Spacing="{ext:Space 0.5}" VerticalAlignment="Center">
@@ -117,9 +136,9 @@
                                 </Grid>
                             </controls:ContentCard>
 
-                            <sidebar:SidebarItemSeparator Grid.Row="2" />
+                            <sidebar:SidebarItemSeparator Grid.Row="3" />
 
-                            <Grid Grid.Row="4"
+                            <Grid Grid.Row="5"
                                   ColumnDefinitions="* Auto"
                                   IsVisible="{Binding Settings.Account.SupaBase.IsLoggedIn}">
                                 <Grid Grid.Column="0" ColumnDefinitions="Auto *">
@@ -152,7 +171,7 @@
                                         Command="{Binding OpenSettingsCommand}" />
                             </Grid>
 
-                            <Grid Grid.Row="4" ColumnDefinitions="* Auto"
+                            <Grid Grid.Row="5" ColumnDefinitions="* Auto"
                                   IsVisible="{Binding !Settings.Account.SupaBase.IsLoggedIn}">
                                 <Button Grid.Column="0"
                                         Content="{controls:ImageText 'Sign In', 'avares://FortnitePorting/Assets/Icons/Discord.png'}"
@@ -182,6 +201,9 @@
 
         <ContentControl Grid.Row="0" Grid.RowSpan="2" Content="{Binding SetupViewContent}"
                         IsVisible="{Binding !Settings.Installation.FinishedSetup}" />
+
+        <ContentControl Grid.Row="0" Grid.RowSpan="2" Content="{Binding LaunchPickerViewContent}"
+                        IsVisible="{Binding IsLaunchPickerOpen}" />
 
         <TransitioningContentControl Grid.Row="0" Grid.RowSpan="2" Content="{Binding BlackHole.Content}">
             <TransitioningContentControl.PageTransition>
@@ -281,7 +303,7 @@
               IsVisible="{Binding IsOpen, FallbackValue=False}">
             
             <Border Grid.Column="0" Grid.ColumnSpan="3"
-                    Background="{DynamicResource DialogOverlayBackgroundBrush}" IsHitTestVisible="False"/>
+                    Background="{DynamicResource DialogOverlayBackgroundBrush}" IsHitTestVisible="True"/>
             
             <controls:ContentCard Grid.Column="1" ClipToBounds="False" IsEnabled="{Binding IsOpen, FallbackValue=False}"
                                   VerticalAlignment="Center">
@@ -312,13 +334,18 @@
                                    Text="{Binding Title}" Classes="BodyStrongTextBlockStyle" FontSize="18" />
                     </Grid>
                     
-                    <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" HorizontalAlignment="Left" VerticalAlignment="Center"
-                               TextWrapping="Wrap"
-                               Text="{Binding Message}" Classes="BodyTextBlockStyle TextFillColorSecondaryBrush" />
-                    
-                    <ContentControl Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" ClipToBounds="False"
-                                    HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                                    Content="{Binding Content}"/>
+                    <ScrollViewer Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
+                                  MaxHeight="420" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="{ext:Space 1}">
+                            <TextBlock HorizontalAlignment="Left" VerticalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                       Text="{Binding Message}" Classes="BodyTextBlockStyle TextFillColorSecondaryBrush" />
+                            <ContentControl ClipToBounds="False"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                            Content="{Binding Content}"/>
+                        </StackPanel>
+                    </ScrollViewer>
                     
                     <ItemsControl Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" 
                                   IsVisible="{Binding !!Buttons.Count}"
@@ -327,7 +354,7 @@
                                   ClipToBounds="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="information:DialogButton">
-                                <Button Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" ClipToBounds="False"
+                                <Button ClipToBounds="False"
                                         HorizontalAlignment="Stretch"
                                         Content="{Binding Text}"
                                         Command="{Binding ExecuteCommand}"

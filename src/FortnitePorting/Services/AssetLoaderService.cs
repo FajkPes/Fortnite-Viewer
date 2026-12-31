@@ -198,6 +198,43 @@ public partial class AssetLoaderService : ObservableObject, IService, IResettabl
                     ClassNames = ["CosmeticShoesItemDefinition"],
                     LoadHiddenAssets = true
                 },
+                new AssetLoader(EExportType.RocketRacingVehicles)
+                {
+                    ClassNames = ["FortVehicleCosmeticsItemDefinition_Body", "FortVehicleItemDefinition"],
+                    HideNames = ["_Test", "_NPC", "Dev_", "Placeholder", "SecondarySpawner"],
+                    LoadHiddenAssets = true,
+                    LowResIconHandler = asset =>
+                    {
+                        var icon = AssetLoader.GetLowResIconPath(asset);
+                        if (!string.IsNullOrEmpty(icon)) return icon;
+                        if (asset.ExportType.Equals("FortVehicleItemDefinition", StringComparison.OrdinalIgnoreCase))
+                            return asset.GetVehicleIconPath("Icon", "SmallPreviewImage");
+                        return null;
+                    },
+                    HighResIconHandler = asset =>
+                    {
+                        var icon = AssetLoader.GetHighResIconPath(asset);
+                        if (!string.IsNullOrEmpty(icon)) return icon;
+                        if (asset.ExportType.Equals("FortVehicleItemDefinition", StringComparison.OrdinalIgnoreCase))
+                            return asset.GetVehicleIconPath("Icon", "LargePreviewImage");
+                        return null;
+                    },
+                    DisplayNameHandler = asset =>
+                    {
+                        var text = asset.GetAnyOrDefault<FText?>("DisplayName", "ItemName")?.Text;
+                        if (!string.IsNullOrWhiteSpace(text) && !text.Equals("Blank", StringComparison.OrdinalIgnoreCase))
+                            return text;
+                        if (asset.ExportType.Equals("FortVehicleItemDefinition", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var vehText = asset.GetVehicleMetadata<FText>("DisplayName", "ItemName")?.Text;
+                            if (!string.IsNullOrWhiteSpace(vehText)) return vehText;
+                        }
+                        return asset.Name
+                            .Replace("CarBody_", "", StringComparison.OrdinalIgnoreCase)
+                            .Replace("VID_", "", StringComparison.OrdinalIgnoreCase)
+                            .Replace('_', ' ');
+                    }
+                },
             ]
         },
         new(EAssetCategory.Creative)

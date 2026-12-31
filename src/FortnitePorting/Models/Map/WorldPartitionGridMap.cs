@@ -11,6 +11,13 @@ public partial class WorldPartitionGridMap : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Name))] private string _path;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(BackgroundBrush))] private EWorldPartitionGridMapStatus _status;
     public string Name => Path.SubstringBeforeLast(".").SubstringAfterLast("/");
+    public int HlodLevel { get; set; }
+    public int HierarchicalLevel { get; set; }
+    public bool IsAlwaysLoaded { get; set; }
+    public string GridName { get; set; } = string.Empty;
+    public global::CUE4Parse.UE4.Objects.Core.Math.FBox CellBounds { get; set; }
+    public int LoadingRangeCm { get; set; }
+    public int SnapshotCellId { get; set; } = -1;
 
     public event EventHandler? StatusChanged;
 

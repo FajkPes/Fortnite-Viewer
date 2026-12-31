@@ -61,6 +61,20 @@ public partial class ExportContext
             };
         }
 
+        var cacheKey = includeDisabledMeshSections ? $"{mesh.GetPathName()}|all" : mesh.GetPathName();
+        if (_exportedMeshCache.TryGetValue(cacheKey, out var cachedSkel))
+        {
+            var cachedPart = new T
+            {
+                Name = mesh.Name,
+                Path = cachedSkel.Path,
+                NumLods = cachedSkel.NumLods,
+                SourceMesh = mesh
+            };
+            cachedPart.Materials.AddRange(cachedSkel.Materials);
+            return cachedPart;
+        }
+
         var exportOptions = includeDisabledMeshSections
             ? Meta.Settings.CreateExportOptions(includeDisabledMeshSections: true)
             : FileExportOptions;
@@ -73,16 +87,27 @@ public partial class ExportContext
             using var convertedMesh = new SkeletalMeshDto(mesh, exportOptions);
             if (convertedMesh.LODs.Count <= 0) return null;
 
-            var files = CreateMeshFormat().BuildSkeletalMesh(mesh.Name, mesh.GetPathName(), exportOptions, convertedMesh);
+            string pluginPath;
+            if (NeedsMeshFileExport(mesh, embeddedAsset: false, out _, out var hasNanite))
+            {
+                var files = CreateMeshFormat().BuildSkeletalMesh(mesh.Name, mesh.GetPathName(), exportOptions, convertedMesh);
+                pluginPath = ExportMeshFiles(mesh, files);
+            }
+            else
+            {
+                pluginPath = PluginObjectPath(mesh, embeddedAsset: false, hasNanite);
+            }
+
             var exportPart = new T
             {
                 Name = mesh.Name,
-                Path = ExportMeshFiles(mesh, files),
+                Path = pluginPath,
                 NumLods = LodCount(convertedMesh),
                 SourceMesh = mesh
             };
 
             AddMeshMaterials(exportPart, convertedMesh);
+            _exportedMeshCache.TryAdd(cacheKey, (exportPart.Path, exportPart.NumLods, [..exportPart.Materials]));
             return exportPart;
         }
         catch (Exception e)
@@ -113,21 +138,47 @@ public partial class ExportContext
             };
         }
 
+        var meshKey = mesh.GetPathName();
+        if (_exportedMeshCache.TryGetValue(meshKey, out var cachedStatic))
+        {
+            var cachedPart = new T
+            {
+                Name = mesh.Name,
+                Path = cachedStatic.Path,
+                NumLods = cachedStatic.NumLods,
+                SourceMesh = mesh
+            };
+            cachedPart.Materials.AddRange(cachedStatic.Materials);
+            return cachedPart;
+        }
+
         try
         {
             using var convertedMesh = new StaticMeshDto(mesh, FileExportOptions);
             if (convertedMesh.LODs.Count <= 0) return null;
 
-            var files = CreateMeshFormat().BuildStaticMesh(mesh.Name, mesh.GetPathName(), FileExportOptions, convertedMesh);
+            var isEmbedded = mesh.Owner?.Name.SubstringAfterLast("/") != mesh.Name;
+            string pluginPath;
+            if (NeedsMeshFileExport(mesh, embeddedAsset: isEmbedded, out _, out var hasNanite))
+            {
+                var files = CreateMeshFormat().BuildStaticMesh(mesh.Name, mesh.GetPathName(), FileExportOptions, convertedMesh);
+                pluginPath = ExportMeshFiles(mesh, files, embeddedAsset: isEmbedded);
+            }
+            else
+            {
+                pluginPath = PluginObjectPath(mesh, embeddedAsset: isEmbedded, hasNanite);
+            }
+
             var exportPart = new T
             {
                 Name = mesh.Name,
-                Path = ExportMeshFiles(mesh, files, embeddedAsset: mesh.Owner?.Name.SubstringAfterLast("/") != mesh.Name),
+                Path = pluginPath,
                 NumLods = LodCount(convertedMesh),
                 SourceMesh = mesh
             };
 
             AddMeshMaterials(exportPart, convertedMesh);
+            _exportedMeshCache.TryAdd(meshKey, (exportPart.Path, exportPart.NumLods, [..exportPart.Materials]));
             return exportPart;
         }
         catch (Exception e)
@@ -186,61 +237,75 @@ public partial class ExportContext
         return exportMesh;
     }
     
-    private static void AddOverrideMaterialPaths(UObject meshComponent, ExportMesh exportMesh)
+    private static string? UnwrapOverrideMaterialPath(FPackageIndex pkgIdx)
     {
-        // Walk component + template chain so sparse instance OverrideMaterials (e.g. [null, MatB]) inherit missing slots from template!
-        var slotMap = new Dictionary<int, string>();
-        UObject? current = meshComponent;
-        var depth = 0;
-        while (current is not null && depth++ < 8)
+        var matPath = pkgIdx.ResolvedObject?.GetPathName();
+        // Level-embedded UMaterialInstanceDynamic (e.g. ...PersistentLevel.Actor.StaticMeshComponent0.MID_MI_Street_Lamps_B_A_0)
+        // cannot be loaded as a standalone package later; unwrap its Parent (already in memory!) to get the real MI_ asset path!
+        if (!string.IsNullOrWhiteSpace(matPath) && matPath.Contains(":PersistentLevel.", StringComparison.OrdinalIgnoreCase))
         {
-            var prop = current.Properties.FirstOrDefault(p =>
-                p.Name.Text.Equals("OverrideMaterials", StringComparison.OrdinalIgnoreCase));
-            if (prop?.Tag?.GenericValue is global::CUE4Parse.UE4.Assets.Objects.UScriptArray arr)
+            var uwT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            System.Threading.Interlocked.Increment(ref StatUnwrapMatCalls);
+            try
             {
-                for (var idx = 0; idx < arr.Properties.Count; idx++)
+                var dynObj = pkgIdx.Load();
+                var unwrapDepth = 0;
+                while (dynObj is not null && unwrapDepth++ < 6)
                 {
-                    if (slotMap.ContainsKey(idx)) continue;
-                    if (arr.Properties[idx]?.GenericValue is FPackageIndex { IsNull: false } pkgIdx)
+                    if (dynObj is UMaterialInstance mi && mi.Parent is { IsNull: false } parentIdx)
                     {
-                        var matPath = pkgIdx.ResolvedObject?.GetPathName();
-                        // Level-embedded UMaterialInstanceDynamic (e.g. ...PersistentLevel.Actor.StaticMeshComponent0.MID_MI_Street_Lamps_B_A_0)
-                        // cannot be loaded as a standalone package later; unwrap its Parent (already in memory!) to get the real MI_ asset path!
-                        if (!string.IsNullOrWhiteSpace(matPath) && matPath.Contains(":PersistentLevel.", StringComparison.OrdinalIgnoreCase))
+                        var parentPath = parentIdx.ResolvedObject?.GetPathName();
+                        if (!string.IsNullOrWhiteSpace(parentPath) && !parentPath.Contains(":PersistentLevel.", StringComparison.OrdinalIgnoreCase))
                         {
-                            try
-                            {
-                                var dynObj = pkgIdx.Load();
-                                var unwrapDepth = 0;
-                                while (dynObj is not null && unwrapDepth++ < 6)
-                                {
-                                    if (dynObj is UMaterialInstance mi && mi.Parent is { IsNull: false } parentIdx)
-                                    {
-                                        var parentPath = parentIdx.ResolvedObject?.GetPathName();
-                                        if (!string.IsNullOrWhiteSpace(parentPath) && !parentPath.Contains(":PersistentLevel.", StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            matPath = parentPath;
-                                            break;
-                                        }
-                                        dynObj = parentIdx.Load();
-                                    }
-                                    else
-                                    {
-                                        break;
-                                    }
-                                }
-                            }
-                            catch { }
+                            matPath = parentPath;
+                            break;
                         }
-
-                        if (!string.IsNullOrWhiteSpace(matPath))
-                            slotMap[idx] = matPath;
+                        dynObj = parentIdx.Load();
+                    }
+                    else
+                    {
+                        break;
                     }
                 }
             }
-            current = current.Template?.Load();
+            catch { }
+            System.Threading.Interlocked.Add(ref StatUnwrapMatTicks, System.Diagnostics.Stopwatch.GetTimestamp() - uwT0);
+        }
+        return matPath;
+    }
+
+    private static void AddOverrideMaterialPaths(UObject meshComponent, ExportMesh exportMesh, (int Slot, string Path)[]? templateOverrides = null)
+    {
+        Dictionary<int, string>? slotMap = null;
+        var prop = meshComponent.Properties.FirstOrDefault(p =>
+            p.Name.Text.Equals("OverrideMaterials", StringComparison.OrdinalIgnoreCase));
+        if (prop?.Tag?.GenericValue is global::CUE4Parse.UE4.Assets.Objects.UScriptArray arr)
+        {
+            for (var idx = 0; idx < arr.Properties.Count; idx++)
+            {
+                if (arr.Properties[idx]?.GenericValue is FPackageIndex { IsNull: false } pkgIdx)
+                {
+                    var matPath = UnwrapOverrideMaterialPath(pkgIdx);
+                    if (!string.IsNullOrWhiteSpace(matPath))
+                    {
+                        slotMap ??= new Dictionary<int, string>();
+                        slotMap[idx] = matPath;
+                    }
+                }
+            }
         }
 
+        if (templateOverrides is { Length: > 0 })
+        {
+            for (var i = 0; i < templateOverrides.Length; i++)
+            {
+                var (slot, matPath) = templateOverrides[i];
+                slotMap ??= new Dictionary<int, string>();
+                slotMap.TryAdd(slot, matPath);
+            }
+        }
+
+        if (slotMap is null) return;
         foreach (var (slot, matPath) in slotMap)
         {
             exportMesh.OverrideMaterials.Add(new ExportMaterial
@@ -252,22 +317,141 @@ public partial class ExportContext
         }
     }
 
+    private void SetViewerMeshComponentTransforms(ExportMesh exportMesh, USceneComponent meshComponent, CachedComponentTemplate cachedTpl)
+    {
+        if (exportMesh.IsEmpty)
+        {
+            exportMesh.Location = meshComponent.GetOrDefault("RelativeLocation", cachedTpl.RelativeLocation ?? FVector.ZeroVector);
+            exportMesh.Rotation = meshComponent.GetOrDefault("RelativeRotation", cachedTpl.RelativeRotation ?? FRotator.ZeroRotator);
+            exportMesh.Scale = meshComponent.GetOrDefault("RelativeScale3D", cachedTpl.RelativeScale3D ?? FVector.OneVector);
+            return;
+        }
+
+        var hasLoc = false;
+        var hasRot = false;
+        var hasScale = false;
+        for (var i = 0; i < meshComponent.Properties.Count; i++)
+        {
+            var n = meshComponent.Properties[i].Name.Text;
+            if (n.Equals("RelativeLocation", StringComparison.Ordinal)) hasLoc = true;
+            else if (n.Equals("RelativeRotation", StringComparison.Ordinal)) hasRot = true;
+            else if (n.Equals("RelativeScale3D", StringComparison.Ordinal)) hasScale = true;
+        }
+
+        if ((hasLoc || !cachedTpl.RelativeLocation.HasValue)
+            && (hasRot || !cachedTpl.RelativeRotation.HasValue)
+            && (hasScale || !cachedTpl.RelativeScale3D.HasValue))
+        {
+            var absTransform = meshComponent.GetAbsoluteTransform();
+            exportMesh.Location = absTransform.Translation;
+            exportMesh.Rotation = absTransform.Rotator();
+            exportMesh.Scale = absTransform.Scale3D;
+            return;
+        }
+
+        var loc = hasLoc ? meshComponent.GetOrDefault("RelativeLocation", FVector.ZeroVector) : (cachedTpl.RelativeLocation ?? FVector.ZeroVector);
+        var rot = hasRot ? meshComponent.GetOrDefault("RelativeRotation", FRotator.ZeroRotator) : (cachedTpl.RelativeRotation ?? FRotator.ZeroRotator);
+        var scale = hasScale ? meshComponent.GetOrDefault("RelativeScale3D", FVector.OneVector) : (cachedTpl.RelativeScale3D ?? FVector.OneVector);
+        var localTransform = new FTransform(rot, loc, scale);
+        var parentComp = meshComponent.GetOrDefault<USceneComponent?>("AttachParent");
+        var finalTransform = parentComp is not null
+            ? localTransform * parentComp.GetAbsoluteTransform()
+            : localTransform;
+        exportMesh.Location = finalTransform.Translation;
+        exportMesh.Rotation = finalTransform.Rotator();
+        exportMesh.Scale = finalTransform.Scale3D;
+    }
+
     public ExportMesh? MeshComponent(UStaticMeshComponent meshComponent)
     {
+        if (Meta.ExportLocation.IsViewer)
+        {
+            var cachedTpl = GetOrBuildComponentTemplate(meshComponent);
+            FPackageIndex? ownMeshIdx = null;
+            bool? instHidden = null;
+            bool? instVisible = null;
+            var hasOwnMatOverride = false;
+            for (var i = 0; i < meshComponent.Properties.Count; i++)
+            {
+                var p = meshComponent.Properties[i];
+                if (p.Name.Text.Equals("bHiddenInGame", StringComparison.Ordinal) && p.Tag?.GenericValue is bool bh)
+                    instHidden = bh;
+                else if (p.Name.Text.Equals("bVisible", StringComparison.Ordinal) && p.Tag?.GenericValue is bool bv)
+                    instVisible = bv;
+                else if (p.Name.Text.Equals("StaticMesh", StringComparison.Ordinal)
+                         && p.Tag?.GenericValue is FPackageIndex { IsNull: false } idx)
+                {
+                    ownMeshIdx = idx;
+                }
+                else if (p.Name.Text.Equals("OverrideMaterials", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasOwnMatOverride = true;
+                }
+            }
+            if (instHidden == true || instVisible == false || (instHidden is null && instVisible is null && cachedTpl.HiddenInGame))
+                return null;
+
+            var resolvedPath = ownMeshIdx?.ResolvedObject?.GetPathName() ?? cachedTpl.StaticMeshPath;
+            if (IsEditorOnlyMeshPath(resolvedPath))
+                return null;
+
+            ExportMesh? viewerExport;
+            if (meshComponent is USplineMeshComponent splineComp)
+            {
+                var smIdx = ownMeshIdx ?? splineComp.GetStaticMesh();
+                var smPath = smIdx?.ResolvedObject?.GetPathName() ?? cachedTpl.StaticMeshPath;
+                if (IsEditorOnlyMeshPath(smPath))
+                    return null;
+                viewerExport = CreateViewerStaticMeshExport(smIdx, cachedTpl.StaticMeshPath);
+                if (viewerExport is not null)
+                    viewerExport.SourceMesh = splineComp; // Preserve USplineMeshComponent so renderer deforms along real Hermite spline!
+            }
+            else if (ownMeshIdx is not null || !string.IsNullOrEmpty(cachedTpl.StaticMeshPath))
+            {
+                viewerExport = CreateViewerStaticMeshExport(ownMeshIdx, cachedTpl.StaticMeshPath);
+            }
+            else
+            {
+                // Fallback for exotic components whose StaticMesh lives on an inherited C++ property
+                var fallbackIdx = meshComponent.GetStaticMesh();
+                var fbPath = fallbackIdx?.ResolvedObject?.GetPathName();
+                if (IsEditorOnlyMeshPath(fbPath))
+                    return null;
+                viewerExport = fallbackIdx is { IsNull: false }
+                    ? CreateViewerStaticMeshExport(fallbackIdx, null)
+                    : null;
+            }
+
+            if (viewerExport is null) return null;
+            SetViewerMeshComponentTransforms(viewerExport, meshComponent, cachedTpl);
+            AddOverrideMaterialPaths(meshComponent, viewerExport, cachedTpl.OverrideMaterials);
+            var meshOverriddenFromTpl = ownMeshIdx is not null
+                                        && !string.IsNullOrEmpty(cachedTpl.StaticMeshPath)
+                                        && !string.Equals(ownMeshIdx.ResolvedObject?.GetPathName(), cachedTpl.StaticMeshPath, StringComparison.OrdinalIgnoreCase);
+            viewerExport.HasInstanceMeshOrMaterialOverride = meshOverriddenFromTpl || hasOwnMatOverride;
+            var (instC1, instC2) = ExtractCustomPrimitiveColors(meshComponent);
+            if (instC1.HasValue)
+            {
+                viewerExport.CustomPrimitiveColor = instC1;
+                viewerExport.CustomPrimitiveColor2 = instC2;
+                viewerExport.CustomPrimitiveColorIsInstance = true;
+            }
+            else if (!viewerExport.HasInstanceMeshOrMaterialOverride && cachedTpl.CustomColor.HasValue)
+            {
+                viewerExport.CustomPrimitiveColor = cachedTpl.CustomColor;
+                viewerExport.CustomPrimitiveColor2 = cachedTpl.CustomColor2;
+                viewerExport.CustomPrimitiveColorIsInstance = false;
+            }
+            return viewerExport;
+        }
+
         meshComponent.GatherTemplateProperties();
         if (LoadStaticMeshFast(meshComponent.GetStaticMesh()) is not { } mesh) return null;
 
-        var exportMesh = meshComponent is USplineMeshComponent splineComp ? MeshComponent(splineComp) : Mesh(mesh);
+        var exportMesh = meshComponent is USplineMeshComponent splineComp2 ? MeshComponent(splineComp2) : Mesh(mesh);
         if (exportMesh is null) return null;
         
         SetMeshComponentTransforms(exportMesh, meshComponent);
-
-        if (Meta.ExportLocation.IsViewer)
-        {
-            // Fast path: record all override material path strings (incl. sparse/nullable arrays & template overrides) WITHOUT loading packages!
-            AddOverrideMaterialPaths(meshComponent, exportMesh);
-            return exportMesh;
-        }
 
         var overrideMaterials = meshComponent.GetOrDefault("OverrideMaterials", Array.Empty<UMaterialInterface?>());
         for (var idx = 0; idx < overrideMaterials.Length; idx++)
@@ -288,6 +472,87 @@ public partial class ExportContext
 
     public ExportMesh? MeshComponent(UInstancedStaticMeshComponent instanceComponent)
     {
+        if (Meta.ExportLocation.IsViewer)
+        {
+            var cachedTpl = GetOrBuildComponentTemplate(instanceComponent);
+            FPackageIndex? ownMeshIdx = null;
+            bool? instHidden = null;
+            bool? instVisible = null;
+            var hasOwnMatOverride = false;
+            for (var i = 0; i < instanceComponent.Properties.Count; i++)
+            {
+                var p = instanceComponent.Properties[i];
+                if (p.Name.Text.Equals("bHiddenInGame", StringComparison.Ordinal) && p.Tag?.GenericValue is bool bh)
+                    instHidden = bh;
+                else if (p.Name.Text.Equals("bVisible", StringComparison.Ordinal) && p.Tag?.GenericValue is bool bv)
+                    instVisible = bv;
+                else if (p.Name.Text.Equals("StaticMesh", StringComparison.Ordinal)
+                         && p.Tag?.GenericValue is FPackageIndex { IsNull: false } idx)
+                {
+                    ownMeshIdx = idx;
+                }
+                else if (p.Name.Text.Equals("OverrideMaterials", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasOwnMatOverride = true;
+                }
+            }
+            if (instHidden == true || instVisible == false || (instHidden is null && instVisible is null && cachedTpl.HiddenInGame))
+                return null;
+
+            var smIdx = ownMeshIdx ?? instanceComponent.GetStaticMesh();
+            var resolvedPath = smIdx?.ResolvedObject?.GetPathName() ?? cachedTpl.StaticMeshPath;
+            if (IsEditorOnlyMeshPath(resolvedPath))
+                return null;
+
+            var viewerExport = (ownMeshIdx is not null || !string.IsNullOrEmpty(cachedTpl.StaticMeshPath))
+                ? CreateViewerStaticMeshExport(ownMeshIdx, cachedTpl.StaticMeshPath)
+                : CreateViewerStaticMeshExport(smIdx, null);
+            if (viewerExport is null) return null;
+
+            SetViewerMeshComponentTransforms(viewerExport, instanceComponent, cachedTpl);
+            AddOverrideMaterialPaths(instanceComponent, viewerExport, cachedTpl.OverrideMaterials);
+            var meshOverriddenFromTpl = ownMeshIdx is not null
+                                        && !string.IsNullOrEmpty(cachedTpl.StaticMeshPath)
+                                        && !string.Equals(ownMeshIdx.ResolvedObject?.GetPathName(), cachedTpl.StaticMeshPath, StringComparison.OrdinalIgnoreCase);
+            viewerExport.HasInstanceMeshOrMaterialOverride = meshOverriddenFromTpl || hasOwnMatOverride;
+            var (instC1, instC2) = ExtractCustomPrimitiveColors(instanceComponent);
+            var cpdFromInstance = instC1.HasValue;
+            if (instC1 is null
+                && instanceComponent.GetOrDefault("NumCustomDataFloats", 0) >= 3
+                && instanceComponent.TryGetValue(out float[] customData, "PerInstanceSMCustomData")
+                && customData is { Length: >= 3 })
+            {
+                var stride = instanceComponent.GetOrDefault("NumCustomDataFloats", 3);
+                for (var ci = 0; ci + 2 < customData.Length; ci += stride)
+                {
+                    var hasA = stride >= 4 && ci + 3 < customData.Length;
+                    var cand = new FLinearColor(customData[ci], customData[ci + 1], customData[ci + 2], hasA ? customData[ci + 3] : 1f);
+                    if (IsValidCustomColor(cand, requirePositiveAlpha: hasA))
+                    {
+                        instC1 = cand;
+                        cpdFromInstance = true;
+                        break;
+                    }
+                }
+            }
+            if (instC1.HasValue)
+            {
+                viewerExport.CustomPrimitiveColor = instC1;
+                viewerExport.CustomPrimitiveColor2 = instC2;
+                viewerExport.CustomPrimitiveColorIsInstance = cpdFromInstance;
+            }
+            else if (!viewerExport.HasInstanceMeshOrMaterialOverride && cachedTpl.CustomColor.HasValue)
+            {
+                viewerExport.CustomPrimitiveColor = cachedTpl.CustomColor;
+                viewerExport.CustomPrimitiveColor2 = cachedTpl.CustomColor2;
+                viewerExport.CustomPrimitiveColorIsInstance = false;
+            }
+
+            foreach (var instance in instanceComponent.GetInstances())
+                viewerExport.Instances.Add(new ExportTransform(instance.TransformData));
+            return viewerExport;
+        }
+
         instanceComponent.GatherTemplateProperties();
         var mesh = LoadStaticMeshFast(instanceComponent.GetStaticMesh())
                    ?? instanceComponent.GetOrDefault<UStaticMesh?>("StaticMesh");
@@ -295,11 +560,6 @@ public partial class ExportContext
         if (exportMesh is null) return null;
                 
         SetMeshComponentTransforms(exportMesh, instanceComponent);
-
-        if (Meta.ExportLocation.IsViewer)
-        {
-            AddOverrideMaterialPaths(instanceComponent, exportMesh);
-        }
 
         foreach (var instance in instanceComponent.PerInstanceSMData ?? [])
         {
@@ -320,8 +580,22 @@ public partial class ExportContext
 
         if (Meta.ExportLocation.IsViewer)
         {
-            var staticMesh = LoadStaticMeshFast(mesh.GetStaticMesh());
-            return staticMesh is not null ? Mesh<T>(staticMesh) : null;
+            if (mesh.GetOrDefault("bHiddenInGame", false) || !mesh.GetOrDefault("bVisible", true))
+                return null;
+            var cachedTpl = GetOrBuildComponentTemplate(mesh);
+            if (cachedTpl.HiddenInGame) return null;
+            var smIdx = mesh.GetStaticMesh();
+            var smPath = smIdx?.ResolvedObject?.GetPathName() ?? cachedTpl.StaticMeshPath;
+            if (IsEditorOnlyMeshPath(smPath))
+                return null;
+            var staticMesh = LoadStaticMeshFast(smIdx, cachedTpl.StaticMeshPath);
+            if (staticMesh is null) return null;
+            var export = Mesh<T>(staticMesh);
+            if (export is null) return null;
+            export.SourceMesh = mesh;
+            SetViewerMeshComponentTransforms(export, mesh, cachedTpl);
+            AddOverrideMaterialPaths(mesh, export, cachedTpl.OverrideMaterials);
+            return export;
         }
 
         try
